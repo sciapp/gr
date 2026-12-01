@@ -617,12 +617,15 @@ std::vector<std::string> singleTokenConverter(std::string token, grm_args_t *arg
                   fprintf(stderr, "Not enough data for %s parameter\n", container_search->first.c_str());
                 }
             }
-          size_t pos_a;
-          /* sometimes a parameter can be given by different types, the 'if' makes sure the correct one is used
-           */
-          if ((pos_a = value.find(',')) != std::string::npos && (strEqualsAny(search->second, "i", "d", "s")))
+
+          if (search->first == "bar_color" || search->first == "edge_color")
             {
-              if (search.operator++()->second != NULL) search = search.operator++();
+              // needed since both keys are doubled inside the map with different values
+              size_t pos_a;
+              if ((pos_a = value.find(',')) == std::string::npos && (strEqualsAny(search->second, "i", "d", "s")))
+                {
+                  search = search.operator++();
+                }
             }
 
           /* different types */
