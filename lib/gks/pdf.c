@@ -611,7 +611,7 @@ static void pdf_close(PDF *p)
   int count, object, font, pattern;
   int image, width, height;
   Byte *rgb, *alpha;
-  int mask_id, filter_id, i;
+  int mask_id, i;
   stroke_data_t s;
 
   char *env = (char *)gks_getenv("SOURCE_DATE_EPOCH");
@@ -706,39 +706,29 @@ static void pdf_close(PDF *p)
   pdf_enddict(p);
   pdf_endobj(p);
 
-  filter_id = pdf_alloc_id(p);
-  pdf_obj(p, filter_id);
-  pdf_dict(p);
-  pdf_printf(p->stream, "/Length 12\n/Filter/ASCIIHexDecode\n");
-  pdf_enddict(p);
-  pdf_stream(p);
-  pdf_printf(p->stream, "000000ffffff\n");
-  pdf_endstream(p);
-  pdf_endobj(p);
   for (pattern = 0; pattern < PATTERNS; pattern++)
     {
       if (p->have_pattern[pattern])
         {
           pdf_obj(p, p->pattern_id[pattern][0]);
           pdf_dict(p);
-          pdf_printf(p->stream, "/Subtype/Image\n");
+          pdf_printf(p->stream, "/Type /XObject\n/Subtype/Image\n");
           pdf_printf(p->stream, "/Width 8\n");
           pdf_printf(p->stream, "/Height 8\n");
           pdf_printf(p->stream, "/BitsPerComponent 1\n");
-          pdf_printf(p->stream, "/ColorSpace [/Indexed/DeviceRGB 1 %d 0 R]\n", filter_id);
+          pdf_printf(p->stream, "/ImageMask true\n/Decode [0 1]\n");
           pdf_printf(p->stream, "/Filter/ASCIIHexDecode\n");
-          pdf_printf(p->stream, "/Length 16\n");
+          pdf_printf(p->stream, "/Length 17\n");
           pdf_enddict(p);
           pdf_stream(p);
-          pdf_printf(p->stream, bitmap[pattern]);
-          pdf_printf(p->stream, "\n");
+          pdf_printf(p->stream, "%s>\n", bitmap[pattern]);
           pdf_endstream(p);
           pdf_endobj(p);
 
           pdf_obj(p, p->pattern_id[pattern][1]);
           pdf_dict(p);
           pdf_printf(p->stream, "/PatternType 1\n");
-          pdf_printf(p->stream, "/PaintType 1\n");
+          pdf_printf(p->stream, "/PaintType 2\n");
           pdf_printf(p->stream, "/TilingType 1\n");
           pdf_printf(p->stream, "/BBox[0 0 8 8]\n");
           pdf_printf(p->stream, "/XStep 8\n");
@@ -781,6 +771,7 @@ static void pdf_close(PDF *p)
         }
       pdf_printf(p->stream, ">>\n");
 
+      pdf_printf(p->stream, "/ColorSpace << /CS0 [/Pattern /DeviceRGB] >>\n");
       pdf_printf(p->stream, "/Pattern <<\n");
       for (pattern = 0; pattern < PATTERNS; pattern++)
         {
@@ -1202,6 +1193,13 @@ static void set_color(int color)
 static void set_fillcolor(int color)
 {
   if (color <= MAX_COLOR) pdf_setfillcolor(p, p->red[color], p->green[color], p->blue[color]);
+}
+
+static void set_patterncolor(int color, int pattern)
+{
+  if (color >= 0 && color <= MAX_COLOR)
+    pdf_printf(p->content, "/CS0 cs %s %s %s /P%d scn\n", pdf_double(p->red[color]), pdf_double(p->green[color]),
+               pdf_double(p->blue[color]), pattern);
 }
 
 static void set_transparency(int alpha)
@@ -1683,8 +1681,6 @@ static void fill_routine(int n, double *px, double *py, int tnr)
 
   gks_set_dev_xform(gkss, p->window, p->viewport);
 
-  if (p->pattern) pdf_printf(p->content, "/Pattern cs/P%d scn\n", p->pattern);
-
   for (i = 0; i < n; i++)
     {
       if (px[i] != px[i] && py[i] != py[i])
@@ -1709,19 +1705,13 @@ static void fill_routine(int n, double *px, double *py, int tnr)
 
   if (p->pattern)
     {
-      pdf_printf(p->content, "f/Pattern cs/P0 scn\n");
+      pdf_printf(p->content, "f\n");
 
       if (!p->have_pattern[p->pattern])
         {
           p->have_pattern[p->pattern] = 1;
           p->pattern_id[p->pattern][0] = pdf_alloc_id(p);
           p->pattern_id[p->pattern][1] = pdf_alloc_id(p);
-        }
-      if (!p->have_pattern[0])
-        {
-          p->have_pattern[0] = 1;
-          p->pattern_id[0][0] = pdf_alloc_id(p);
-          p->pattern_id[0][1] = pdf_alloc_id(p);
         }
     }
   else
@@ -1768,7 +1758,6 @@ static void fillarea(int n, double *px, double *py)
   else if (fl_inter == GKS_K_INTSTYLE_PATTERN || fl_inter == GKS_K_INTSTYLE_HATCH)
     {
       set_transparency(p->alpha);
-      set_fillcolor(fl_color);
 
       if (fl_inter == GKS_K_INTSTYLE_HATCH) fl_style += HATCH_STYLE;
       if (fl_style >= PATTERNS) fl_style = 1;
@@ -1777,9 +1766,15 @@ static void fillarea(int n, double *px, double *py)
       pdf_save(p);
       set_clip_rect(gkss->cntnr);
 
+      if (p->pattern)
+        set_patterncolor(fl_color, p->pattern);
+      else
+        set_fillcolor(fl_color);
+
       fill_routine(n, px, py, gkss->cntnr);
 
       pdf_restore(p);
+      p->pattern = 0;
     }
 }
 
