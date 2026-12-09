@@ -1,4 +1,5 @@
 #include "GRRGBPicker.hxx"
+#include <tuple>
 #include <QGridLayout>
 #include <QSignalBlocker>
 #include <gks.h>
@@ -106,9 +107,9 @@ void GRRGBPicker::initUI(int gr_color, const QColor &color)
   gr_color_index_value_ = new QLineEdit(this);
 
   for (auto [slider, text_edit, color_str] : {
-           std::tuple{red_slider_, red_value_, "red"},
-           std::tuple{green_slider_, green_value_, "green"},
-           std::tuple{blue_slider_, blue_value_, "blue"},
+           std::make_tuple(red_slider_, red_value_, "red"),
+           std::make_tuple(green_slider_, green_value_, "green"),
+           std::make_tuple(blue_slider_, blue_value_, "blue"),
        })
     {
       slider->setRange(0, 255);
@@ -128,9 +129,9 @@ void GRRGBPicker::initUI(int gr_color, const QColor &color)
     }
   // Connect text edits to sliders which then will call `setColorHelper`
   for (auto [text_edit, slider] : {
-           std::tuple{red_value_, red_slider_},
-           std::tuple{green_value_, green_slider_},
-           std::tuple{blue_value_, blue_slider_},
+           std::make_tuple(red_value_, red_slider_),
+           std::make_tuple(green_value_, green_slider_),
+           std::make_tuple(blue_value_, blue_slider_),
        })
     {
       connect(text_edit, &QLineEdit::textChanged, [slider = slider](const QString &value) {
