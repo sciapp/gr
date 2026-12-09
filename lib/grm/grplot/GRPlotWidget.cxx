@@ -6,6 +6,7 @@
 #include <sstream>
 #include <functional>
 #include <cassert>
+#include <set>
 
 #include <gr.h>
 
@@ -27,6 +28,7 @@
 #include <QIcon>
 
 #include "GRPlotWidget.hxx"
+#include "GRPlotHelpDialog.hxx"
 #include "Threadpool.hxx"
 #include "Util.hxx"
 
@@ -49,9 +51,11 @@ struct HighlightMask
   int id;
   int x, y;
   int width, height;
-  std::vector<unsigned char> image;
-  HighlightMask(int id, int x, int y, int width, int height, std::vector<unsigned char> image)
+  std::vector<uint32_t> image;
+  HighlightMask(int id, int x, int y, int width, int height, const std::vector<uint32_t> &image)
       : id(id), x(x), y(y), width(width), height(height), image(image) {};
+  HighlightMask(int id, int x, int y, int width, int height, std::vector<uint32_t> &&image)
+      : id(id), x(x), y(y), width(width), height(height), image(std::move(image)) {};
 };
 
 struct ThreadAttr
@@ -138,6 +142,8 @@ QStringList world_coordinates_list{"ndc", "wc"};
 QStringList label_orientation_list{"up", "down"};
 
 static std::string file_export;
+static std::string animation_file;
+static bool animation = false;
 static QFile *test_commands_file = nullptr;
 static QTextStream *test_commands_stream = nullptr;
 static Qt::KeyboardModifiers modifiers = Qt::NoModifier;
@@ -156,6 +162,8 @@ static std::list<HighlightMask> mask_highlights;
 static std::list<HighlightMask> referred_elements_highlights_cache;
 static std::list<HighlightMask> mask_highlights_cache;
 static uint32_t color = 0xFF0202F0;
+static constexpr uint32_t NO_COLOR = 0xFFFFFFFF;
+static constexpr int BOX_SIZE = 11, INNER_BOX_SIZE = 5;
 static bool move_to_plot = false;
 static std::string plot_id = "";
 static std::string input_data_name = "";
@@ -208,9 +216,9 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
   tree_widget->hide();
   table_widget = new TableWidget(this);
   table_widget->hide();
-  color_picker_rgb = new ColorPickerRGB(this);
-  color_picker_rgb->hide();
-  color_picker_rgb->setModal(Qt::ApplicationModal);
+  color_picker_mixed = new ColorPickerMixed(this);
+  color_picker_mixed->hide();
+  color_picker_mixed->setModal(Qt::ApplicationModal);
   edit_element_widget = new EditElementWidget(this);
   edit_element_widget->hide();
   selected_parent = nullptr;
@@ -317,10 +325,8 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
       "z_grid",
       "z_log",
   };
-  color_ind_attr = QStringList{
-      "background_color", "border_color_ind", "fill_color_ind", "line_color_ind", "marker_color_ind", "text_color_ind",
-  };
-  color_rgb_attr = QStringList{"line_color_rgb", "fill_color_rgb", "color_rgb"};
+  color_attr =
+      QStringList{"background_color", "border_color", "line_color", "fill_color", "marker_color", "text_color"};
   slider_attr = QStringList{
       "ambient",
       "diffuse",
@@ -348,7 +354,8 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
   auto context_attributes = GRM::getContextAttributes();
   for (const auto &attr : context_attributes)
     {
-      if (attr == "line_color_rgb" || attr == "fill_color_rgb" || attr == "color_rgb") continue;
+      if (attr == "line_color_rgb" || attr == "fill_color_rgb" || attr == "color_rgb" || attr == "text_color_rgb")
+        continue;
       combo_box_attr.push_back(attr.c_str());
     }
 
@@ -446,6 +453,8 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
         }
       else
         {
+          input_argv = argv;
+          input_argc = argc;
           if (!grm_interactive_plot_from_file(args_, argc, argv)) exit(0);
 
           std::string token;
@@ -585,8 +594,8 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
   auto colormap = QPixmap(":/preview_images/colormaps/viridis.png");
   colormap_act->setIcon(colormap.scaled(20, 20));
   connect(colormap_act, &QAction::triggered, this, &GRPlotWidget::colormapSlot);
-  text_color_ind_act = new QAction(tr("Text Color Ind"), this);
-  connect(text_color_ind_act, &QAction::triggered, this, &GRPlotWidget::colorIndexSlot);
+  text_color_act = new QAction(tr("Text Color"), this);
+  connect(text_color_act, &QAction::triggered, this, &GRPlotWidget::textColorIndexSlot);
   text_scale_act = new QAction(tr("Text Scale"), this);
   connect(text_scale_act, &QAction::triggered, this, &GRPlotWidget::textScaleSlot);
   disable_grid_act = new QAction(tr(""), this);
@@ -738,6 +747,11 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
       QObject::connect(add_image_act, SIGNAL(triggered()), this, SLOT(addImageSlot()));
       add_overlay_menu->addAction(add_image_act);
 
+      progress_bar_widget = new QProgressBar(this);
+      progress_bar_widget->hide();
+      progress_bar_widget->setOrientation(Qt::Orientation::Horizontal);
+      progress_bar_widget->setMinimum(0);
+
       hide_location_sub_menu_act = new QAction(this);
       show_location_sub_menu_act = new QAction(this);
       hide_lim_sub_menu_act = new QAction(this);
@@ -755,6 +769,7 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
       show_selection_list_widget_act = new QAction();
       show_icon_bar_widget_act = new QAction();
       show_add_element_act = new QAction();
+      show_progress_bar_act = new QAction();
       hide_edit_element_act = new QAction();
       hide_tree_widget_act = new QAction();
       hide_table_widget_act = new QAction();
@@ -762,6 +777,7 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
       hide_selection_list_widget_act = new QAction();
       hide_icon_bar_widget_act = new QAction();
       hide_add_element_act = new QAction();
+      hide_progress_bar_act = new QAction();
       update_edit_element_title_act = new QAction();
 
       connect(selection_list_widget, SIGNAL(itemChanged(QListWidgetItem *)), this,
@@ -779,6 +795,20 @@ GRPlotWidget::GRPlotWidget(QMainWindow *parent, int argc, char **argv, bool list
       icon_bar_act->setCheckable(true);
       icon_bar_act->setChecked(true);
       QObject::connect(icon_bar_act, SIGNAL(triggered()), this, SLOT(showIconBarSlot()));
+
+      animation_act = new QAction(tr("&Animation"));
+      QObject::connect(animation_act, SIGNAL(triggered()), this, SLOT(animationSlot()));
+
+      show_help_act = new QAction(tr("&Open Documentation"));
+      show_help_act->setShortcut(QKeySequence("F1"));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+      show_help_act->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::HelpFaq));
+      show_help_act->setIconVisibleInMenu(true);
+#endif
+      QObject::connect(show_help_act, SIGNAL(triggered()), this, SLOT(showHelpDialogSlot()));
+
+      cleanup_animation_act = new QAction();
+      QObject::connect(cleanup_animation_act, SIGNAL(triggered()), this, SLOT(cleanupAnimationSlot()));
     }
 }
 
@@ -840,10 +870,162 @@ GRPlotWidget::~GRPlotWidget()
   grm_finalize();
 }
 
+/*!
+ * \brief Calculate the needed space at the image boundary to apply the widening / dilation.
+ *
+ * \param[in] x The x position of the partial drawing in the complete drawing
+ * \param[in] y The y position of the partial drawing in the complete drawing
+ * \param[in] width The width of the partial drawing
+ * \param[in] height The height of the partial drawing
+ * \return The widened values of x, y, width and height as tuple
+ */
+static std::tuple<int, int, unsigned int, unsigned int>
+reserveSpaceForImageWidening(unsigned int x, unsigned int y, unsigned int width, unsigned int height)
+{
+  const auto active_figure = grm_get_document_root()->querySelectors("figure[active=\"1\"]");
+  auto figure_size_x = static_cast<int>(active_figure->getAttribute("size_x"));
+  auto figure_size_y = static_cast<int>(active_figure->getAttribute("size_y"));
+
+  // Reserve some more space for the dilatation at the image boundary
+  auto new_x = std::max<int>(0, x - BOX_SIZE / 2);
+  auto new_y = std::max<int>(0, y - BOX_SIZE / 2);
+  unsigned int new_width = std::min<int>(x + width + BOX_SIZE / 2, figure_size_x * 2) - new_x;
+  unsigned int new_height = std::min<int>(y + height + BOX_SIZE / 2, figure_size_y * 2) - new_y;
+
+  return {new_x, new_y, new_width, new_height};
+}
+
+static void distanceTransform1D(const float *input, float *output, int length)
+{
+  std::vector<int> sites(length);
+  std::vector<float> boundaries(length + 1);
+
+  int k = 0;
+  sites[0] = 0;
+  boundaries[0] = -std::numeric_limits<float>::infinity();
+  boundaries[1] = std::numeric_limits<float>::infinity();
+
+  for (int q = 1; q < length; ++q)
+    {
+      float intersection;
+
+      while (true)
+        {
+          const int p = sites[k];
+
+          intersection = ((input[q] + static_cast<float>(q * q)) - (input[p] + static_cast<float>(p * p))) /
+                         static_cast<float>(2 * q - 2 * p);
+          if (intersection > boundaries[k] || k == 0) break;
+          --k;
+        }
+
+      ++k;
+      sites[k] = q;
+      boundaries[k] = intersection;
+      boundaries[k + 1] = std::numeric_limits<float>::infinity();
+    }
+
+  k = 0;
+
+  for (int q = 0; q < length; ++q)
+    {
+      while (boundaries[k + 1] < q)
+        {
+          ++k;
+        }
+
+      const int difference = q - sites[k];
+
+      output[q] = static_cast<float>(difference * difference) + input[sites[k]];
+    }
+}
+
+/*!
+ * \brief Widen objects based on the euclidean distance to its shape boundary.
+ *
+ * This algorithm uses a method described by Felzenszwalb and Huttenlocher, published in
+ * <https://doi.org/10.4086/toc.2012.v008a019>.
+ *
+ * \param[in,out] x The left horizontal coordinate of the partial drawing
+ * \param[in,out] y The top vertical coordinate of the partial drawing
+ * \param[in,out] width The width of the partial drawing
+ * \param[in,out] height The height of the partial drawing
+ * \param[in] pixels The pixels of the partial drawing as ARGB values
+ * \return The widened image
+ */
+static std::vector<uint32_t> widenObjectsEuclidean(unsigned int &x, unsigned int &y, unsigned int &width,
+                                                   unsigned int &height, const uint32_t *pixels)
+{
+  constexpr int radius_squared = INNER_BOX_SIZE * INNER_BOX_SIZE;
+  const auto [new_x, new_y, new_width, new_height] = reserveSpaceForImageWidening(x, y, width, height);
+  std::vector<uint32_t> image;
+  const float infinity = std::numeric_limits<float>::max() / 4.0f;
+  std::vector<float> first_pass(new_width * new_height, infinity);
+  std::vector<float> line_input(std::max(new_width, new_height));
+  std::vector<float> line_output(std::max(new_width, new_height));
+
+  const auto x_diff = x - new_x;
+  const auto y_diff = y - new_y;
+
+  image.resize(new_width * new_height, 0x00FFFFFF);
+  /*
+   * Initialize:
+   *
+   * 0 for foreground/object pixels.
+   * Infinity for background pixels (already pre-filled on vector initialization).
+   */
+  for (int x = 0; x < width; ++x)
+    {
+      for (int y = 0; y < height; ++y)
+        {
+          if (pixels[y * width + x] != NO_COLOR) first_pass[(y + y_diff) * new_width + x + x_diff] = 0.0f;
+        }
+    }
+
+  // Transform each column.
+  for (int x = 0; x < new_width; ++x)
+    {
+      for (int y = 0; y < new_height; ++y)
+        {
+          line_input[y] = first_pass[static_cast<std::size_t>(y) * new_width + x];
+        }
+
+      distanceTransform1D(line_input.data(), line_output.data(), new_height);
+
+      for (int y = 0; y < new_height; ++y)
+        {
+          first_pass[static_cast<std::size_t>(y) * new_width + x] = line_output[y];
+        }
+    }
+
+  // Transform each row.
+  for (int y = 0; y < new_height; ++y)
+    {
+      const std::size_t row_offset = static_cast<std::size_t>(y) * new_width;
+
+      for (int x = 0; x < new_width; ++x)
+        {
+          line_input[x] = first_pass[row_offset + x];
+        }
+
+      distanceTransform1D(line_input.data(), line_output.data(), new_width);
+
+      for (int x = 0; x < new_width; ++x)
+        {
+          image[y * new_width + x] = line_output[x] <= radius_squared ? color : NO_COLOR;
+        }
+    }
+
+  x = new_x;
+  y = new_y;
+  width = new_width;
+  height = new_height;
+
+  return image;
+}
+
 static void dilatationForImagePart(void *arg)
 {
-  constexpr uint32_t no_color = 0xFFFFFFFF;
-  constexpr int box_size = 11, inner_box_size = 5;
   auto attr = static_cast<struct ThreadAttr *>(arg);
 
   for (unsigned int j = attr->y_start; j < attr->y_end; j++)
@@ -851,21 +1033,21 @@ static void dilatationForImagePart(void *arg)
       for (unsigned int i = attr->x_start; i < attr->x_end; i++)
         {
           auto found_pixel_distance_from_center = -1;
-          for (int box_offset_y = 0; box_offset_y <= box_size / 2; box_offset_y++)
+          for (int box_offset_y = 0; box_offset_y <= BOX_SIZE / 2; box_offset_y++)
             {
               int pixel_y_0 = j + box_offset_y - attr->y_diff;
               int pixel_y_1 = j - box_offset_y - attr->y_diff;
               if (pixel_y_0 < 0 || pixel_y_0 >= attr->height) pixel_y_0 = -1;
               if (pixel_y_1 < 0 || pixel_y_1 >= attr->height) pixel_y_1 = -1;
               if (pixel_y_0 == -1 && pixel_y_1 == -1) continue;
-              for (int box_offset_x = 0; box_offset_x <= box_size / 2; box_offset_x++)
+              for (int box_offset_x = 0; box_offset_x <= BOX_SIZE / 2; box_offset_x++)
                 {
                   int pixel_x_0 = i + box_offset_x - attr->x_diff;
                   int pixel_x_1 = i - box_offset_x - attr->x_diff;
                   if (pixel_x_0 >= 0 && pixel_x_0 < attr->width)
                     {
-                      if ((pixel_y_0 != -1 && attr->pixels[pixel_y_0 * attr->width + pixel_x_0] != no_color) ||
-                          (pixel_y_1 != -1 && attr->pixels[pixel_y_1 * attr->width + pixel_x_0] != no_color))
+                      if ((pixel_y_0 != -1 && attr->pixels[pixel_y_0 * attr->width + pixel_x_0] != NO_COLOR) ||
+                          (pixel_y_1 != -1 && attr->pixels[pixel_y_1 * attr->width + pixel_x_0] != NO_COLOR))
                         {
                           found_pixel_distance_from_center = std::min<int>(box_offset_x, box_offset_y);
                           break;
@@ -873,8 +1055,8 @@ static void dilatationForImagePart(void *arg)
                     }
                   if (pixel_x_1 >= 0 && pixel_x_1 < attr->width)
                     {
-                      if ((pixel_y_0 != -1 && attr->pixels[pixel_y_0 * attr->width + pixel_x_1] != no_color) ||
-                          (pixel_y_1 != -1 && attr->pixels[pixel_y_1 * attr->width + pixel_x_1] != no_color))
+                      if ((pixel_y_0 != -1 && attr->pixels[pixel_y_0 * attr->width + pixel_x_1] != NO_COLOR) ||
+                          (pixel_y_1 != -1 && attr->pixels[pixel_y_1 * attr->width + pixel_x_1] != NO_COLOR))
                         {
                           found_pixel_distance_from_center = std::min<int>(box_offset_x, box_offset_y);
                           break;
@@ -886,9 +1068,9 @@ static void dilatationForImagePart(void *arg)
           if (found_pixel_distance_from_center >= 0)
             {
               (*attr->image)[j * attr->new_width + i] = color;
-              (found_pixel_distance_from_center <= inner_box_size / 2)
+              (found_pixel_distance_from_center <= INNER_BOX_SIZE / 2)
                   ? color
-                  : attr->smoothed_colors[found_pixel_distance_from_center - inner_box_size / 2 - 1];
+                  : attr->smoothed_colors[found_pixel_distance_from_center - INNER_BOX_SIZE / 2 - 1];
             }
         }
     }
@@ -907,15 +1089,23 @@ static int systemProcessorCount(void)
   return static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
 }
 
+/*!
+ * \brief Widen objects based on dilation. This preserves corners and is best suited for rectangular shapes.
+ *
+ * \param[in,out] x The left horizontal coordinate of the partial drawing
+ * \param[in,out] y The top vertical coordinate of the partial drawing
+ * \param[in,out] width The width of the partial drawing
+ * \param[in,out] height The height of the partial drawing
+ * \param[in] pixels The pixels of the partial drawing as ARGB values
+ * \return The widened image
+ */
 static std::vector<uint32_t> dilatationForImage(unsigned int &x, unsigned int &y, unsigned int &width,
-                                                unsigned int &height, const unsigned int *pixels)
+                                                unsigned int &height, const uint32_t *pixels)
 {
-  constexpr uint32_t no_color = 0xFFFFFFFF;
-  constexpr int box_size = 11, inner_box_size = 5;
-  constexpr int smoothed_colors_count = std::max(box_size / 2 - inner_box_size / 2, 0);
+  constexpr int smoothed_colors_count = std::max(BOX_SIZE / 2 - INNER_BOX_SIZE / 2, 0);
   std::vector<uint32_t> image;
   std::array<uint32_t, smoothed_colors_count> smoothed_colors;
-  auto no_color_rgba = reinterpret_cast<const uint8_t *>(&no_color);
+  auto no_color_rgba = reinterpret_cast<const uint8_t *>(&NO_COLOR);
   auto color_rgba = reinterpret_cast<const uint8_t *>(&color);
   ThreadAttr *jobs;
   int x_start = 0, y_start = 0, x_end, y_end;
@@ -934,15 +1124,7 @@ static std::vector<uint32_t> dilatationForImage(unsigned int &x, unsigned int &y
         }
     }
 
-  auto active_figure = grm_get_document_root()->querySelectors("figure[active=\"1\"]");
-  auto figure_size_x = static_cast<int>(active_figure->getAttribute("size_x"));
-  auto figure_size_y = static_cast<int>(active_figure->getAttribute("size_y"));
-
-  // Reserve some more space for the dilatation at the image boundary
-  auto new_x = std::max<int>(0, x - box_size / 2);
-  auto new_y = std::max<int>(0, y - box_size / 2);
-  unsigned int new_width = std::min<int>(x + width + box_size / 2, figure_size_x * 2) - new_x;
-  unsigned int new_height = std::min<int>(y + height + box_size / 2, figure_size_y * 2) - new_y;
+  const auto [new_x, new_y, new_width, new_height] = reserveSpaceForImageWidening(x, y, width, height);
 
   image.resize(new_width * new_height, 0x00FFFFFF);
 
@@ -1002,21 +1184,32 @@ static std::vector<uint32_t> dilatationForImage(unsigned int &x, unsigned int &y
   return image;
 }
 
+/*!
+ * \brief Widen a partial drawing to use it as a highlight mask.
+ *
+ * \param[in] id The id of the object associated with the partial drawing
+ * \param[in] x The left horizontal coordinate of the partial drawing
+ * \param[in] y The top vertical coordinate of the partial drawing
+ * \param[in] width The width of the partial drawing
+ * \param[in] height The height of the partial drawing
+ * \param[in] pixels The pixels of the partial drawing as ARGB values
+ */
 static void processPartialDrawing(int id, unsigned int x, unsigned int y, unsigned int width, unsigned int height,
                                   unsigned int *pixels)
 {
-  auto processed_image = dilatationForImage(x, y, width, height, pixels);
-  std::vector<unsigned char> image;
-  for (unsigned int j = 0; j < height; j++)
+  std::vector<uint32_t> image;
+  auto elem = grm_get_document_root()->querySelectors("[_bbox_id=\"" + std::to_string(id) + "\"]");
+
+  /* Check for plot types which use mainly round shapes -> Use a widening algorithm that is based on the Euclidean
+   * distance to the shape boundary to keep rounded shapes. */
+  if (elem->localName() == "sphere" || elem->localName() == "series_molecule" ||
+      elem->localName() == "series_isosurface" || elem->localName() == "spin" || elem->localName() == "cylinder")
     {
-      for (unsigned int i = 0; i < width; i++)
-        {
-          const auto pixel = reinterpret_cast<uint8_t *>(processed_image.data() + j * width + i);
-          image.push_back(pixel[0]);
-          image.push_back(pixel[1]);
-          image.push_back(pixel[2]);
-          image.push_back(pixel[3]);
-        }
+      image = widenObjectsEuclidean(x, y, width, height, pixels);
+    }
+  else
+    {
+      image = dilatationForImage(x, y, width, height, pixels);
     }
   std::free(pixels);
   bool contains_id = false;
@@ -1029,7 +1222,7 @@ static void processPartialDrawing(int id, unsigned int x, unsigned int y, unsign
         }
     }
 
-  auto mask = HighlightMask(id, x, y, width, height, image);
+  auto mask = HighlightMask(id, x, y, width, height, std::move(image));
   if (!contains_id) mask_highlights.emplace_back(mask);
   if (color == 0xFF0202F0)
     mask_highlights_cache.emplace_back(mask);
@@ -1773,6 +1966,20 @@ void GRPlotWidget::draw()
                  (util::endsWith(file_export, ".xml.png") || util::endsWith(file_export, ".xml.pdf") ||
                   util::endsWith(file_export, ".xml.svg")));
       file_export.clear();
+    }
+  else if (!animation_file.empty() && !animation)
+    {
+      if (util::isEnvVariableEnabled("GRM_DEBUG")) qDebug() << "start animation";
+      gr_beginprint(const_cast<char *>(animation_file.c_str()));
+      animation = true;
+    }
+  else if (animation_file.empty() && animation)
+    {
+      if (util::isEnvVariableEnabled("GRM_DEBUG")) qDebug() << "end animation";
+      gr_endprint();
+      animation = false;
+      csr->setShape(Qt::ArrowCursor);
+      setCursor(*csr);
     }
   else
     {
@@ -3264,7 +3471,7 @@ void GRPlotWidget::line()
   grm_get_render()->setAutoUpdate(false);
   for (const auto &elem : plot_elem->querySelectorsAll("series_line"))
     {
-      elem->removeAttribute("line_color_ind");
+      elem->removeAttribute("line_color");
       elem->setAttribute("_update_required", true);
     }
   grm_get_render()->setAutoUpdate(update);
@@ -3630,7 +3837,7 @@ void GRPlotWidget::barplot()
   grm_get_render()->setAutoUpdate(false);
   for (const auto &elem : plot_elem->querySelectorsAll("series_barplot"))
     {
-      elem->removeAttribute("fill_color_ind");
+      elem->removeAttribute("fill_color");
       elem->setAttribute("_update_required", true);
     }
   grm_get_render()->setAutoUpdate(update);
@@ -3667,7 +3874,7 @@ void GRPlotWidget::stairs()
   for (const auto &elem : plot_elem->querySelectorsAll("series_stairs"))
     {
       elem->setAttribute("_update_required", true);
-      elem->removeAttribute("line_color_ind");
+      elem->removeAttribute("line_color");
     }
   grm_get_render()->setAutoUpdate(update);
   if (current_selection != nullptr && current_selection->getRef() != nullptr)
@@ -4465,191 +4672,13 @@ void GRPlotWidget::zLimSlot()
   redraw();
 }
 
-void GRPlotWidget::colorRGBPopUp(const std::string &attribute_name, const std::shared_ptr<GRM::Element> &element)
+void GRPlotWidget::colorMixedPopUp(const std::shared_ptr<GRM::Element> &element, const std::string &attribute_name,
+                                   int current_index)
 {
-  color_picker_rgb->show();
-  color_picker_rgb->start(attribute_name, element);
-  if (color_picker_rgb->exec() == QDialog::Accepted) redraw();
-}
-
-void GRPlotWidget::colorIndexHelper(const std::shared_ptr<GRM::Element> &plot_elem, int current_index,
-                                    QGridLayout *grid_layout, QList<QRadioButton *> &radio_buttons, int max_index,
-                                    int index_name_start)
-{
-  int col = 0;
-  for (int index = 0; index < max_index; index++)
-    {
-      int errind;
-      double r, g, b;
-      QImage image(1, 1, QImage::Format_RGB32);
-
-      if (plot_elem->hasAttribute("colormap"))
-        {
-          auto colormap = static_cast<int>(plot_elem->getAttribute("colormap"));
-          gr_setcolormap(colormap);
-        }
-      gks_inq_color_rep(-1, index_name_start, -1, &errind, &r, &g, &b);
-      QRgb value = qRgb(255 * r, 255 * g, 255 * b);
-      image.setPixel(0, 0, value);
-
-      auto label_pix = new QLabel();
-      auto color_pic = QPixmap::fromImage(image);
-      color_pic = color_pic.scaled(20, 20);
-      label_pix->setPixmap(color_pic);
-      auto button = new QRadioButton(this);
-      auto label = new QLabel(std::to_string(index_name_start).c_str());
-
-      if (index_name_start == current_index)
-        {
-          button->setChecked(true);
-          last_checked_radio_button = button;
-        }
-
-      grid_layout->addWidget(button, index / 6, col++ % 18);
-      grid_layout->addWidget(label_pix, index / 6, col++ % 18);
-      grid_layout->addWidget(label, index / 6, col++ % 18);
-
-      connect(button, SIGNAL(clicked()), this, SLOT(multipleRadioButtonGroupsListener()));
-      radio_buttons << button;
-      index_name_start += 1;
-    }
-}
-void GRPlotWidget::colorIndexPopUp(const std::string &attribute_name, int current_index,
-                                   const std::shared_ptr<GRM::Element> &element)
-{
-  const auto global_root = grm_get_document_root();
-  const auto layout_grid = global_root->querySelectors("figure[active=1]")->querySelectors("layout_grid");
-  const auto figure_elem = (layout_grid != nullptr && layout_grid->querySelectorsAll("layout_grid_element").size() > 1)
-                               ? layout_grid->querySelectors("[_selected_for_menu]")
-                               : global_root->querySelectors("figure[active=1]");
-  if (figure_elem == nullptr) return;
-  const auto plot_elems = figure_elem->querySelectorsAll("plot");
-  std::shared_ptr<GRM::Element> plot_elem;
-
-  if (plot_elems.size() > 1)
-    {
-      plot_elem = figure_elem->querySelectors("plot[_selected_for_menu=\"1\"]");
-    }
-  else
-    {
-      plot_elem = plot_elems[0];
-    }
-
-  QList<QRadioButton *> radio_buttons;
-  QDialog dialog(this);
-  dialog.setWindowTitle(attribute_name.c_str());
-  auto form = new QVBoxLayout;
-
-  auto grid_layout_ansi = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_ansi, radio_buttons, 8, 0);
-  auto horizontal_group_box_ansi = new QGroupBox(tr("Ansi colors"));
-  horizontal_group_box_ansi->setLayout(grid_layout_ansi);
-
-  auto grid_layout_cmap_reduced = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_cmap_reduced, radio_buttons, 80 - 8, 8);
-  auto horizontal_group_box_cmap_reduced = new QGroupBox(tr("Reduced colormap"));
-  horizontal_group_box_cmap_reduced->setLayout(grid_layout_cmap_reduced);
-
-  auto grid_layout_diff_colors = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_diff_colors, radio_buttons, 257 - 80, 80);
-  auto horizontal_group_box_diff_colors = new QGroupBox(tr("Mixed colors"));
-  horizontal_group_box_diff_colors->setLayout(grid_layout_diff_colors);
-
-  auto grid_layout_rainbow = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_rainbow, radio_buttons, 588 - 257, 257);
-  auto horizontal_group_box_rainbow = new QGroupBox(tr("Rainbow"));
-  horizontal_group_box_rainbow->setLayout(grid_layout_rainbow);
-
-  auto grid_layout_gray = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_gray, radio_buttons, 644 - 588, 588);
-  auto horizontal_group_box_gray = new QGroupBox(tr("Gray"));
-  horizontal_group_box_gray->setLayout(grid_layout_gray);
-
-  auto grid_layout_blue = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_blue, radio_buttons, 700 - 644, 644);
-  auto horizontal_group_box_blue = new QGroupBox(tr("Blue"));
-  horizontal_group_box_blue->setLayout(grid_layout_blue);
-
-  auto grid_layout_magenta = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_magenta, radio_buttons, 756 - 700, 700);
-  auto horizontal_group_box_magenta = new QGroupBox(tr("Magenta"));
-  horizontal_group_box_magenta->setLayout(grid_layout_magenta);
-
-  auto grid_layout_red = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_red, radio_buttons, 812 - 756, 756);
-  auto horizontal_group_box_red = new QGroupBox(tr("Red"));
-  horizontal_group_box_red->setLayout(grid_layout_red);
-
-  auto grid_layout_yellow = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_yellow, radio_buttons, 868 - 812, 812);
-  auto horizontal_group_box_yellow = new QGroupBox(tr("Yellow"));
-  horizontal_group_box_yellow->setLayout(grid_layout_yellow);
-
-  auto grid_layout_green = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_green, radio_buttons, 924 - 868, 868);
-  auto horizontal_group_box_green = new QGroupBox(tr("Green"));
-  horizontal_group_box_green->setLayout(grid_layout_green);
-
-  auto grid_layout_cian = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_cian, radio_buttons, 980 - 924, 924);
-  auto horizontal_group_box_cian = new QGroupBox(tr("Cian"));
-  horizontal_group_box_cian->setLayout(grid_layout_cian);
-
-  auto grid_layout_high_diff_colors = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_high_diff_colors, radio_buttons, 1000 - 980, 980);
-  auto horizontal_group_box_high_diff_colors = new QGroupBox(tr("Easily distinguishable colors"));
-  horizontal_group_box_high_diff_colors->setLayout(grid_layout_high_diff_colors);
-
-  auto grid_layout_cmap = new QGridLayout;
-  colorIndexHelper(plot_elem, current_index, grid_layout_cmap, radio_buttons, 1255 - 1000, 1000);
-  auto horizontal_group_box_cmap = new QGroupBox(tr("Colormap"));
-  horizontal_group_box_cmap->setLayout(grid_layout_cmap);
-
-  form->addWidget(horizontal_group_box_high_diff_colors);
-  form->addWidget(horizontal_group_box_ansi);
-  form->addWidget(horizontal_group_box_cmap);
-  form->addWidget(horizontal_group_box_diff_colors);
-  form->addWidget(horizontal_group_box_rainbow);
-  form->addWidget(horizontal_group_box_gray);
-  form->addWidget(horizontal_group_box_blue);
-  form->addWidget(horizontal_group_box_magenta);
-  form->addWidget(horizontal_group_box_red);
-  form->addWidget(horizontal_group_box_yellow);
-  form->addWidget(horizontal_group_box_green);
-  form->addWidget(horizontal_group_box_cian);
-  form->addWidget(horizontal_group_box_cmap_reduced);
-
-  auto scroll_area_content = new QWidget;
-  scroll_area_content->setLayout(form);
-  auto scroll_area = new QScrollArea;
-  scroll_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  scroll_area->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-  scroll_area->setWidgetResizable(true);
-  scroll_area->setWidget(scroll_area_content);
-
-  auto group_box_layout = new QVBoxLayout;
-  group_box_layout->addWidget(scroll_area);
-  QDialogButtonBox button_box(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, Qt::Horizontal, &dialog);
-  group_box_layout->addWidget(&button_box);
-  QObject::connect(&button_box, SIGNAL(accepted()), &dialog, SLOT(accept()));
-  QObject::connect(&button_box, SIGNAL(rejected()), &dialog, SLOT(reject()));
-  dialog.setLayout(group_box_layout);
-
-  if (dialog.exec() == QDialog::Accepted)
-    {
-      std::vector<std::string> values;
-      std::vector<double> data_vec;
-      std::shared_ptr<GRM::Context> context = grm_get_render()->getContext();
-
-      if (enable_editor) createHistoryElement();
-
-      for (int i = 0; i < 1255; i++)
-        {
-          if (radio_buttons[i]->isChecked()) element->setAttribute(attribute_name, i);
-        }
-    }
-
-  redraw();
+  color_picker_mixed->show();
+  color_picker_mixed->start(element, attribute_name, current_index);
+  if (color_picker_mixed->exec() == QDialog::Accepted) redraw();
+  last_checked_radio_button = nullptr;
 }
 
 void GRPlotWidget::createHistoryElement(std::string flag)
@@ -5209,7 +5238,8 @@ void GRPlotWidget::highlightCurrentSelection(QPainter &painter)
                       auto rect =
                           QRect(mask.x / this->devicePixelRatioF(), mask.y / this->devicePixelRatioF(),
                                 mask.width / this->devicePixelRatioF(), mask.height / this->devicePixelRatioF());
-                      auto image = QImage(mask.image.data(), mask.width, mask.height, QImage::Format_ARGB32);
+                      auto image = QImage(reinterpret_cast<const unsigned char *>(mask.image.data()), mask.width,
+                                          mask.height, QImage::Format_ARGB32);
                       painter.drawImage(rect, image);
                       painter.setOpacity(1.0);
 
@@ -5264,7 +5294,8 @@ void GRPlotWidget::highlightCurrentSelection(QPainter &painter)
                   painter.setOpacity(0.2);
                   auto rect = QRect(mask.x / this->devicePixelRatioF(), mask.y / this->devicePixelRatioF(),
                                     mask.width / this->devicePixelRatioF(), mask.height / this->devicePixelRatioF());
-                  auto image = QImage(mask.image.data(), mask.width, mask.height, QImage::Format_ARGB32);
+                  auto image = QImage(reinterpret_cast<const unsigned char *>(mask.image.data()), mask.width,
+                                      mask.height, QImage::Format_ARGB32);
                   painter.drawImage(rect, image);
                   painter.setOpacity(1.0);
 
@@ -5311,7 +5342,8 @@ void GRPlotWidget::highlightCurrentSelection(QPainter &painter)
                       auto rect =
                           QRect(mask.x / this->devicePixelRatioF(), mask.y / this->devicePixelRatioF(),
                                 mask.width / this->devicePixelRatioF(), mask.height / this->devicePixelRatioF());
-                      auto image = QImage(mask.image.data(), mask.width, mask.height, QImage::Format_ARGB32);
+                      auto image = QImage(reinterpret_cast<const unsigned char *>(mask.image.data()), mask.width,
+                                          mask.height, QImage::Format_ARGB32);
                       painter.drawImage(rect, image);
                       painter.setOpacity(1.0);
 
@@ -5366,7 +5398,8 @@ void GRPlotWidget::highlightCurrentSelection(QPainter &painter)
                   painter.setOpacity(0.4);
                   auto rect = QRect(mask.x / this->devicePixelRatioF(), mask.y / this->devicePixelRatioF(),
                                     mask.width / this->devicePixelRatioF(), mask.height / this->devicePixelRatioF());
-                  auto image = QImage(mask.image.data(), mask.width, mask.height, QImage::Format_ARGB32);
+                  auto image = QImage(reinterpret_cast<const unsigned char *>(mask.image.data()), mask.width,
+                                      mask.height, QImage::Format_ARGB32);
                   painter.drawImage(rect, image);
                   painter.setOpacity(1.0);
 
@@ -5409,7 +5442,8 @@ void GRPlotWidget::highlightCurrentSelection(QPainter &painter)
               painter.setOpacity(0.4);
               auto rect = QRect(mask.x / this->devicePixelRatioF(), mask.y / this->devicePixelRatioF(),
                                 mask.width / this->devicePixelRatioF(), mask.height / this->devicePixelRatioF());
-              auto image = QImage(mask.image.data(), mask.width, mask.height, QImage::Format_ARGB32);
+              auto image = QImage(reinterpret_cast<const unsigned char *>(mask.image.data()), mask.width, mask.height,
+                                  QImage::Format_ARGB32);
               painter.drawImage(rect, image);
               painter.setOpacity(1.0);
             }
@@ -5458,7 +5492,8 @@ void GRPlotWidget::highlightCurrentSelection(QPainter &painter)
                   painter.setOpacity(0.2);
                   auto rect = QRect(mask.x / this->devicePixelRatioF(), mask.y / this->devicePixelRatioF(),
                                     mask.width / this->devicePixelRatioF(), mask.height / this->devicePixelRatioF());
-                  auto image = QImage(mask.image.data(), mask.width, mask.height, QImage::Format_ARGB32);
+                  auto image = QImage(reinterpret_cast<const unsigned char *>(mask.image.data()), mask.width,
+                                      mask.height, QImage::Format_ARGB32);
                   painter.drawImage(rect, image);
                   painter.setOpacity(1.0);
 
@@ -6173,7 +6208,7 @@ void GRPlotWidget::multipleRadioButtonGroupsListener()
   last_checked_radio_button = checked_rb;
 }
 
-void GRPlotWidget::colorIndexSlot()
+void GRPlotWidget::textColorIndexSlot()
 {
   auto render = grm_get_render();
   const auto global_root = grm_get_document_root();
@@ -6194,9 +6229,13 @@ void GRPlotWidget::colorIndexSlot()
       plot_elem = plot_elems[0];
     }
 
-  int index = 1;
-  if (plot_elem->hasAttribute("text_color_ind")) index = static_cast<int>(plot_elem->getAttribute("text_color_ind"));
-  colorIndexPopUp("text_color_ind", index, plot_elem);
+  int index = -1;
+  if (plot_elem->hasAttribute("text_color"))
+    {
+      if (plot_elem->getAttribute("text_color").isInt())
+        index = static_cast<int>(plot_elem->getAttribute("text_color"));
+    }
+  colorMixedPopUp(plot_elem, "text_color", index);
 }
 
 void GRPlotWidget::textScaleSlot()
@@ -6237,6 +6276,425 @@ void GRPlotWidget::textScaleSlot()
     }
 
   redraw();
+}
+
+bool compareNat(const std::string &a, const std::string &b)
+{
+  if (a.empty()) return true;
+  if (b.empty()) return false;
+  if (std::isdigit(a[0]) && !std::isdigit(b[0])) return true;
+  if (!std::isdigit(a[0]) && std::isdigit(b[0])) return false;
+  if (!std::isdigit(a[0]) && !std::isdigit(b[0]))
+    {
+      if (a[0] == b[0]) return compareNat(a.substr(1), b.substr(1));
+      return (util::toUpper(a) < util::toUpper(b));
+      // toUpper() is a function to convert a std::string to uppercase.
+    }
+
+  // Both strings begin with digit --> parse both numbers
+  std::istringstream iss_a(a);
+  std::istringstream iss_b(b);
+  int ia, ib;
+  iss_a >> ia;
+  iss_b >> ib;
+  if (ia != ib) return ia < ib;
+
+  // Numbers are the same --> remove numbers and recurse
+  std::string a_new, b_new;
+  std::getline(iss_a, a_new);
+  std::getline(iss_b, b_new);
+  return (compareNat(a_new, b_new));
+}
+
+void GRPlotWidget::animationSlot()
+{
+  const QList<QString> video_formats{"mov", "mp4", "webm"};
+  const std::pair<unsigned int, unsigned int> valid_fps_range{1, 120};
+  const std::pair<unsigned int, unsigned int> valid_resolution_range{100, 10000};
+  const unsigned int initial_width{720};
+  const unsigned int size_update_delay{500}; // ms
+  const double figure_aspect_ratio = []() {
+    auto active_figure = grm_get_document_root()->querySelectors("figure[active=1]");
+    auto figure_size_x = static_cast<int>(active_figure->getAttribute("size_x"));
+    auto figure_size_y = static_cast<int>(active_figure->getAttribute("size_y"));
+    return static_cast<double>(figure_size_x) / figure_size_y;
+  }();
+
+  for (int i = 0; i < input_argc; i++)
+    {
+      // ignore multiplots and error data for now since animation on multiple plots can be kinda hard
+      if (strcmp(input_argv[i], "--plot") == 0 || std::string(input_argv[i]).find("error") != std::string::npos ||
+          strcmp(input_argv[i], "xye_file:1") == 0)
+        {
+          fprintf(stderr, "Animation is only possible for single plots. Multiplots may get added later!\n");
+          return;
+        }
+    }
+
+  // append as well as repeat
+  QString directory, path;
+  QFileDialog *fd = new QFileDialog;
+  bool update_status = false;
+  grm_get_render()->getAutoUpdate(&update_status);
+
+  QDialog dialog(this);
+  dialog.setWindowTitle("Animate");
+  auto form = new QFormLayout;
+
+  auto fps_label = new QLabel(QString("FPS:"));
+  auto fps_line_edit = new QLineEdit("1");
+  fps_line_edit->setValidator(new QIntValidator(valid_fps_range.first, valid_fps_range.second, fps_line_edit));
+  form->addRow(fps_label, fps_line_edit);
+
+  auto width_label = new QLabel(QString("Width:"));
+  auto width_line_edit = new QLineEdit(QString::number(initial_width));
+  width_line_edit->setValidator(
+      new QIntValidator(valid_resolution_range.first, valid_resolution_range.second, width_line_edit));
+  form->addRow(width_label, width_line_edit);
+
+  auto height_label = new QLabel(QString("Height:"));
+  auto height_line_edit = new QLineEdit(QString::number(initial_width / figure_aspect_ratio));
+  height_line_edit->setValidator(
+      new QIntValidator(valid_resolution_range.first, valid_resolution_range.second, height_line_edit));
+  form->addRow(height_label, height_line_edit);
+
+  // Automatically update the other size input with the figure aspect ratio
+  auto width_changed_signal_timer = new QTimer(width_line_edit);
+  width_changed_signal_timer->setSingleShot(true);
+  connect(width_line_edit, &QLineEdit::textEdited,
+          [width_changed_signal_timer, size_update_delay]() { width_changed_signal_timer->start(size_update_delay); });
+  connect(width_changed_signal_timer, &QTimer::timeout, [width_line_edit, height_line_edit, figure_aspect_ratio]() {
+    if (!width_line_edit->hasAcceptableInput()) return;
+    height_line_edit->setText(QString::number(std::round(width_line_edit->text().toDouble() / figure_aspect_ratio)));
+  });
+  auto height_changed_signal_timer = new QTimer(height_line_edit);
+  height_changed_signal_timer->setSingleShot(true);
+  connect(height_line_edit, &QLineEdit::textEdited, [height_changed_signal_timer, size_update_delay]() {
+    height_changed_signal_timer->start(size_update_delay);
+  });
+  connect(height_changed_signal_timer, &QTimer::timeout, [width_line_edit, height_line_edit, figure_aspect_ratio]() {
+    if (!height_line_edit->hasAcceptableInput()) return;
+    width_line_edit->setText(QString::number(std::round(height_line_edit->text().toDouble() * figure_aspect_ratio)));
+  });
+
+  auto format_label = new QLabel(QString("Format:"));
+  auto format_combo_box = new QComboBox(this);
+  for (const auto &item : video_formats) format_combo_box->addItem("." + item);
+  form->addRow(format_label, format_combo_box);
+
+  fd->setFileMode(QFileDialog::Directory);
+  fd->setOption(QFileDialog::ShowDirsOnly);
+  fd->setViewMode(QFileDialog::Detail);
+
+  // label feld dann button
+  auto working_dir_label = new QLabel("Input Directory");
+  auto working_dir_button = new QPushButton();
+  auto working_dir_line_edit = new QLineEdit("");
+  auto working_dir_widget = new QWidget(this);
+  auto working_dir_grid_layout = new QGridLayout();
+  working_dir_grid_layout->addWidget(working_dir_line_edit, 0, 0);
+  working_dir_button->setFixedWidth(30);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+  working_dir_button->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::DocumentOpen));
+#endif
+  working_dir_grid_layout->addWidget(working_dir_button, 0, 1);
+  working_dir_grid_layout->setContentsMargins(0, 0, 0, 0);
+  working_dir_grid_layout->setSpacing(0);
+  working_dir_widget->setLayout(working_dir_grid_layout);
+  working_dir_widget->setContentsMargins(0, 0, 0, 0);
+  working_dir_widget->setFixedHeight(30);
+  working_dir_label->setToolTip("Leave blank if the current plot is to be built up data point by data point, only "
+                                "supported for molecule series.");
+  working_dir_widget->setToolTip("Leave blank if the current plot is to be built up data point by data point, only "
+                                 "supported for molecule series.");
+  form->addRow(working_dir_label, working_dir_widget);
+  connect(working_dir_button, &QPushButton::clicked, &dialog, [fd, &directory, working_dir_line_edit] {
+    if (fd->exec()) directory = fd->selectedFiles()[0];
+    working_dir_line_edit->setText(directory);
+  });
+
+  auto save_dir_label = new QLabel("Output File");
+  auto save_dir_button = new QPushButton();
+  auto save_dir_line_edit = new QLineEdit("");
+  auto save_dir_widget = new QWidget(this);
+  auto save_dir_grid_layout = new QGridLayout();
+  save_dir_grid_layout->addWidget(save_dir_line_edit, 0, 0);
+  save_dir_button->setFixedWidth(30);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+  save_dir_button->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::DocumentOpen));
+#endif
+  save_dir_grid_layout->addWidget(save_dir_button, 0, 1);
+  save_dir_grid_layout->setContentsMargins(0, 0, 0, 0);
+  save_dir_grid_layout->setSpacing(0);
+  save_dir_widget->setLayout(save_dir_grid_layout);
+  save_dir_widget->setContentsMargins(0, 0, 0, 0);
+  save_dir_widget->setFixedHeight(30);
+  form->addRow(save_dir_label, save_dir_widget);
+  connect(save_dir_button, &QPushButton::clicked, &dialog,
+          [this, &path, save_dir_line_edit, format_combo_box, &video_formats] {
+            path = QFileDialog::getSaveFileName(this, "Save Video as", QDir::currentPath(),
+                                                QString("Videos (%1)").arg([&video_formats]() {
+                                                  QString formats;
+                                                  for (const auto &format : video_formats)
+                                                    {
+                                                      if (!formats.isEmpty()) formats += " ";
+                                                      formats += "*.";
+                                                      formats += format;
+                                                    }
+                                                  return formats;
+                                                }()));
+            save_dir_line_edit->setText(path);
+            int i = 0;
+            for (const auto &format : video_formats)
+              {
+                if (path.endsWith("." + format))
+                  {
+                    format_combo_box->setCurrentIndex(i);
+                    break;
+                  }
+                ++i;
+              }
+          });
+
+  QDialogButtonBox button_box(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, Qt::Horizontal, &dialog);
+  form->addRow(&button_box);
+  form->addRow(&button_box);
+  QObject::connect(&button_box, &QDialogButtonBox::accepted,
+                   [this, &dialog, &path, fps_line_edit, width_line_edit, height_line_edit, format_combo_box,
+                    save_dir_line_edit, &valid_fps_range, &valid_resolution_range, figure_aspect_ratio]() {
+                     if (path.isEmpty())
+                       {
+                         if (save_dir_line_edit->text().isEmpty())
+                           {
+                             QMessageBox::information(&dialog, "No output directory given",
+                                                      "Please provide a save location for the animation video.");
+                             return;
+                           }
+                         path = save_dir_line_edit->text();
+                       }
+                     auto fps = fps_line_edit->text();
+                     auto width = width_line_edit->text();
+                     auto height = height_line_edit->text();
+                     auto format = format_combo_box->currentText();
+
+                     if (!fps_line_edit->hasAcceptableInput())
+                       {
+                         QMessageBox::information(this, "Invalid FPS",
+                                                  QString("\"%1\" is not a whole-numbered value between %2 and %3.")
+                                                      .arg(fps)
+                                                      .arg(valid_fps_range.first)
+                                                      .arg(valid_fps_range.second));
+                         return;
+                       }
+                     if (!width_line_edit->hasAcceptableInput())
+                       {
+                         QMessageBox::information(this, "Invalid width",
+                                                  QString("\"%1\" is not a whole-numbered value between %2 and %3.")
+                                                      .arg(width)
+                                                      .arg(valid_resolution_range.first)
+                                                      .arg(valid_resolution_range.second));
+                         return;
+                       }
+                     if (!height_line_edit->hasAcceptableInput())
+                       {
+                         QMessageBox::information(this, "Invalid height",
+                                                  QString("\"%1\" is not a whole-numbered value between %2 and %3.")
+                                                      .arg(height)
+                                                      .arg(valid_resolution_range.first)
+                                                      .arg(valid_resolution_range.second));
+                         return;
+                       }
+                     if (std::abs(width.toDouble() - height.toDouble() * figure_aspect_ratio) > 1)
+                       {
+                         QMessageBox::information(this, "width and height do not match the figure aspect ratio",
+                                                  QString("%1/%2 does not match the figure aspect ratio %3.")
+                                                      .arg(width)
+                                                      .arg(height)
+                                                      .arg(figure_aspect_ratio));
+                         return;
+                       }
+                     dialog.accept();
+                   });
+  QObject::connect(&button_box, SIGNAL(rejected()), &dialog, SLOT(reject()));
+
+  dialog.setLayout(form);
+
+  if (dialog.exec() == QDialog::Accepted)
+    {
+      if (path.isEmpty()) return;
+      std::shared_ptr<GRM::Context> context = grm_get_render()->getContext();
+
+      auto fps = fps_line_edit->text();
+      auto width = width_line_edit->text();
+      auto height = height_line_edit->text();
+      auto format = format_combo_box->currentText();
+
+#ifdef _WIN32
+      auto video_opts = ("GKS_VIDEO_OPTS=" + width + "x" + height + "@" + fps).toStdString().c_str();
+      putenv(("GKS_VIDEO_OPTS=" + width + "x" + height + "@" + fps).toStdString().c_str());
+#else
+      auto video_opts = width + "x" + height + "@" + fps;
+      setenv("GKS_VIDEO_OPTS", video_opts.toUtf8(), 1);
+#endif
+
+      if (path.endsWith(format))
+        animation_file = path.toStdString();
+      else
+        animation_file = (path + format).toStdString();
+      timer = new QTimer(this);
+      timer->setSingleShot(true);
+
+      progress_bar_widget->setFixedWidth(this->width());
+      if (directory.isEmpty())
+        {
+          // Todo: if needed support more than just molecule
+          if (!grm_get_document_root()->querySelectors("series_molecule"))
+            {
+              QMessageBox::information(this, "Unsupported animation setup",
+                                       "Animating one series by adding one data point each frame is only supported by "
+                                       "molecule series at the moment. If this type of animation is needed for other "
+                                       "series, please send a message to the GRPlot developers.");
+              return;
+            }
+          int max_child_id = 0;
+          for (const auto &central_region : grm_get_document_root()->querySelectorsAll("central_region"))
+            {
+              for (const auto child : central_region->children())
+                {
+                  if (!util::startsWith(child->localName(), "series_")) continue;
+                  max_child_id = std::max(max_child_id, static_cast<int>(child->children().size()) - 1);
+                }
+            }
+
+          first_timer_call = true;
+          progress_bar_widget->setMaximum(max_child_id);
+          progress_bar_value = 0;
+
+          connect(timer, &QTimer::timeout, [max_child_id, this]() {
+            // convert file to data
+            auto root = grm_get_document_root();
+            progress_bar_widget->setValue(progress_bar_value++);
+            if (first_timer_call)
+              {
+                show_progress_bar_act->trigger();
+                progress_bar_widget->show();
+                first_timer_call = false;
+                root->setAttribute("_animation_step", 0);
+              }
+            else
+              {
+                root->setAttribute("_animation_step", static_cast<int>(root->getAttribute("_animation_step")) + 1);
+              }
+            csr->setShape(Qt::BusyCursor);
+            setCursor(*csr);
+            redraw();
+            if (static_cast<int>(root->getAttribute("_animation_step")) <= max_child_id)
+              timer->start(1);
+            else
+              {
+                animation_file.clear();
+                progress_bar_widget->hide();
+                hide_progress_bar_act->trigger();
+                root->removeAttribute("_animation_step");
+              }
+          });
+        }
+      else
+        {
+          auto cmp = [](std::string a, std::string b) { return compareNat(a, b); };
+          std::set<std::string, decltype(cmp)> sorted_by_name(cmp);
+          for (auto &entry : std::filesystem::directory_iterator(directory.toStdString()))
+            {
+#ifndef _WIN32
+              if (entry.is_directory() || util::isHidden(entry) ||
+                  util::endsWithAny(utf8(entry.path().filename()), ".c", ".cpp", ".cxx", ".exe", ".h", ".hpp", ".hxx",
+                                    ".jl", ".py", ".sh", ".f", ".f90", ".F", ".F90"))
+#else
+              if (entry.is_directory() || util::isHidden(entry) ||
+                  util::endsWithAny(util::utf8(entry.path().filename()), ".c", ".cpp", ".cxx", ".exe", ".h", ".hpp",
+                                    ".hxx", ".jl", ".py", ".sh", ".f", ".f90", ".F", ".F90"))
+#endif
+                continue;
+              sorted_by_name.insert(util::utf8path(entry.path()));
+            }
+          first_timer_call = true;
+          progress_bar_widget->setMaximum(sorted_by_name.size() - 1);
+          progress_bar_value = 0;
+
+          animiation_stop_shortcut = new QShortcut(QKeySequence("Ctrl+C"), this);
+          connect(animiation_stop_shortcut, &QShortcut::activated, this, [this]() {
+            if (timer->isActive())
+              {
+                progress_bar_widget->hide();
+                hide_progress_bar_act->trigger();
+                cleanup_animation_act->trigger();
+              }
+          });
+
+          connect(timer, &QTimer::timeout, [sorted_by_name, this, update_status]() {
+            // convert file to data
+            progress_bar_widget->setValue(progress_bar_value++);
+            if (first_timer_call)
+              {
+                show_progress_bar_act->trigger();
+                progress_bar_widget->show();
+                set_iter = sorted_by_name.begin();
+                first_timer_call = false;
+              }
+            csr->setShape(Qt::BusyCursor);
+            setCursor(*csr);
+            auto entry = (*set_iter);
+            grm_get_render()->setAutoUpdate(true);
+            auto context = grm_get_render()->getContext();
+            if (!grm_create_animation_step(input_argc, input_argv, context, util::utf8path(entry),
+                                           grm_get_document_root()))
+              {
+                QMessageBox::critical(this, "Unsupported input file",
+                                      QString("The file \"%1\" cannot be interpreted as context data")
+                                          .arg(QString::fromStdString(entry)));
+                return;
+              }
+            grm_get_render()->setAutoUpdate(update_status);
+            grm_get_render()->setFirstCall(false);
+            redraw();
+            ++(set_iter);
+            if (set_iter != sorted_by_name.end())
+              timer->start(1);
+            else
+              {
+                animation_file.clear();
+                progress_bar_widget->hide();
+                hide_progress_bar_act->trigger();
+                cleanup_animation_act->trigger();
+              }
+          });
+        }
+      timer->start(1);
+    }
+}
+
+void GRPlotWidget::showHelpDialogSlot()
+{
+  if (QDesktopServices::openUrl(QUrl("https://gr-framework.org/grplot/editor.html", QUrl::TolerantMode))) return;
+
+  auto help_dialog = new GRPlotHelpDialog(this);
+  help_dialog->exec();
+}
+
+void GRPlotWidget::cleanupAnimationSlot()
+{
+  if (timer != nullptr)
+    {
+      timer->stop();
+      delete timer;
+      timer = nullptr;
+    }
+  if (animiation_stop_shortcut != nullptr)
+    {
+      disconnect(animiation_stop_shortcut, &QShortcut::activated, nullptr, nullptr);
+      delete animiation_stop_shortcut;
+      animiation_stop_shortcut = nullptr;
+    }
 }
 
 void GRPlotWidget::sizeCallback(const grm_event_t *new_size_object)
@@ -6313,7 +6771,7 @@ void GRPlotWidget::processTestCommandsFile()
                   for (const auto &elem : global_root->querySelectorsAll("series_line"))
                     {
                       elem->setAttribute("_update_required", true);
-                      elem->removeAttribute("line_color_ind");
+                      elem->removeAttribute("line_color");
                     }
                   grm_get_render()->setAutoUpdate(update);
                 }
@@ -6327,9 +6785,9 @@ void GRPlotWidget::processTestCommandsFile()
                   for (const auto &elem : global_root->querySelectorsAll("series_" + std::string(value)))
                     {
                       if (strcmp(value, "barplot") == 0)
-                        elem->removeAttribute("fill_color_ind");
+                        elem->removeAttribute("fill_color");
                       else
-                        elem->removeAttribute("line_color_ind");
+                        elem->removeAttribute("line_color");
                       elem->setAttribute("_update_required", true);
                     }
                   grm_get_render()->setAutoUpdate(update);
@@ -6605,14 +7063,9 @@ const QStringList &GRPlotWidget::getComboBoxAttributes()
   return combo_box_attr;
 }
 
-const QStringList &GRPlotWidget::getColorIndAttributes()
+const QStringList &GRPlotWidget::getColorAttributes()
 {
-  return color_ind_attr;
-}
-
-const QStringList &GRPlotWidget::getColorRGBAttributes()
-{
-  return color_rgb_attr;
+  return color_attr;
 }
 
 const QStringList &GRPlotWidget::getSliderAttributes()
@@ -7572,6 +8025,11 @@ QAction *GRPlotWidget::getShowAddElementAct()
   return show_add_element_act;
 }
 
+QAction *GRPlotWidget::getShowProgressBarAct()
+{
+  return show_progress_bar_act;
+}
+
 QAction *GRPlotWidget::getHideEditElementAct()
 {
   return hide_edit_element_act;
@@ -7607,6 +8065,11 @@ QAction *GRPlotWidget::getHideAddElementAct()
   return hide_add_element_act;
 }
 
+QAction *GRPlotWidget::getHideProgressBarAct()
+{
+  return hide_progress_bar_act;
+}
+
 QAction *GRPlotWidget::getXLimAct()
 {
   return x_lim_act;
@@ -7627,9 +8090,9 @@ QAction *GRPlotWidget::getIconBarAct()
   return icon_bar_act;
 }
 
-QAction *GRPlotWidget::getTextColorIndAct()
+QAction *GRPlotWidget::getTextColorAct()
 {
-  return text_color_ind_act;
+  return text_color_act;
 }
 
 QAction *GRPlotWidget::getDisableGridAct()
@@ -7655,6 +8118,16 @@ QAction *GRPlotWidget::getFlipLayoutAct()
 QAction *GRPlotWidget::getTextScaleAct()
 {
   return text_scale_act;
+}
+
+QAction *GRPlotWidget::getAnimateAct()
+{
+  return animation_act;
+}
+
+QAction *GRPlotWidget::getShowHelpAct()
+{
+  return show_help_act;
 }
 
 QWidget *GRPlotWidget::getEditElementWidget()
@@ -7690,6 +8163,11 @@ QWidget *GRPlotWidget::getIconBarWidget()
 QWidget *GRPlotWidget::getAddElementWidget()
 {
   return add_element_widget;
+}
+
+QWidget *GRPlotWidget::getProgressBarWidget()
+{
+  return progress_bar_widget;
 }
 
 void GRPlotWidget::cursorHandler(int x, int y)
@@ -7926,6 +8404,6 @@ void GRPlotWidget::changeIconBarVisibility(bool visibility)
   use_gr3_act->setVisible(visibility);
   polar_with_pan_act->setVisible(visibility);
   colormap_act->setVisible(visibility);
-  text_color_ind_act->setVisible(visibility);
+  text_color_act->setVisible(visibility);
   disable_grid_act->setVisible(visibility);
 }

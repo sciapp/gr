@@ -225,7 +225,7 @@ target_compile_options(term_util PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
 target_include_directories(term_util PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/lib/gks)
 set_target_properties(
   term_util
-  PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON
+  PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON
 )
 
 set(
@@ -315,7 +315,7 @@ foreach(LIBRARY IN LISTS GKS_LIBRARIES)
   set_target_properties(
     ${LIBRARY}
     PROPERTIES
-      C_STANDARD 90
+      C_STANDARD 99
       C_EXTENSIONS OFF
       C_STANDARD_REQUIRED ON
       POSITION_INDEPENDENT_CODE ON
@@ -412,7 +412,7 @@ foreach(LIBRARY IN LISTS GR_LIBRARIES)
   set_target_properties(
     ${LIBRARY}
     PROPERTIES
-      C_STANDARD 90
+      C_STANDARD 99
       C_EXTENSIONS OFF
       C_STANDARD_REQUIRED ON
       POSITION_INDEPENDENT_CODE ON
@@ -506,7 +506,7 @@ foreach(LIBRARY IN LISTS GR3_LIBRARIES)
   set_target_properties(
     ${LIBRARY}
     PROPERTIES
-      C_STANDARD 90
+      C_STANDARD 99
       C_EXTENSIONS OFF
       C_STANDARD_REQUIRED ON
       POSITION_INDEPENDENT_CODE ON
@@ -536,7 +536,7 @@ if(UNIX AND NOT APPLE)
     set_target_properties(
       gr3platform
       PROPERTIES
-        C_STANDARD 90
+        C_STANDARD 99
         C_EXTENSIONS OFF
         C_STANDARD_REQUIRED ON
         POSITION_INDEPENDENT_CODE ON
@@ -572,7 +572,7 @@ if(NOT EMSCRIPTEN)
   set_target_properties(
     csv_plugin
     PROPERTIES
-      C_STANDARD 90
+      C_STANDARD 99
       C_EXTENSIONS OFF
       C_STANDARD_REQUIRED ON
       C_VISIBILITY_PRESET hidden
@@ -596,7 +596,7 @@ if(NOT EMSCRIPTEN)
   set_target_properties(
     xsf_plugin
     PROPERTIES
-      C_STANDARD 90
+      C_STANDARD 99
       C_EXTENSIONS OFF
       C_STANDARD_REQUIRED ON
       C_VISIBILITY_PRESET hidden
@@ -651,7 +651,6 @@ set(
   lib/grm/src/grm/dom_render/graphics_tree/node.cxx
   lib/grm/src/grm/dom_render/graphics_tree/value.cxx
   lib/grm/src/grm/dom_render/graphics_tree/util.cxx
-  lib/grm/src/grm/dom_render/manage_custom_color_index.cxx
   lib/grm/src/grm/dom_render/manage_gr_context_ids.cxx
   lib/grm/src/grm/dom_render/manage_z_index.cxx
   lib/grm/src/grm/import_plugins/plugin_loader.cxx
@@ -718,7 +717,7 @@ foreach(LIBRARY IN LISTS GRM_LIBRARIES)
   set_target_properties(
     ${LIBRARY}
     PROPERTIES
-      C_STANDARD 90
+      C_STANDARD 99
       C_EXTENSIONS OFF
       C_STANDARD_REQUIRED ON
       CXX_STANDARD 17
@@ -781,7 +780,7 @@ if(NOT EMSCRIPTEN)
   target_compile_definitions(cairoplugin PRIVATE NO_X11)
   set_target_properties(
     cairoplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
 
   add_library(aggplugin SHARED lib/gks/plugin/aggplugin.cxx)
@@ -844,7 +843,7 @@ if(NOT EMSCRIPTEN)
   target_compile_options(pgfplugin PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     pgfplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
   string(APPEND GR_REPORT "- pgfplugin:\n")
   string(APPEND GR_REPORT "\tTeX output: Yes\n")
@@ -854,7 +853,7 @@ if(NOT EMSCRIPTEN)
   target_compile_options(wmfplugin PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     wmfplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
   string(APPEND GR_REPORT "- wmfplugin:\n")
   string(APPEND GR_REPORT "\tWMF output: Yes\n")
@@ -879,7 +878,7 @@ if(NOT EMSCRIPTEN)
   target_compile_options(gsplugin PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     gsplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
 
   add_library(svgplugin SHARED lib/gks/plugin/svgplugin.c)
@@ -888,7 +887,7 @@ if(NOT EMSCRIPTEN)
   target_compile_options(svgplugin PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     svgplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
   string(APPEND GR_REPORT "- svgplugin:\n")
   string(APPEND GR_REPORT "\tSVG output: Yes\n")
@@ -913,7 +912,7 @@ if(NOT EMSCRIPTEN)
   target_compile_options(glplugin PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     glplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
 
   add_library(zmqplugin SHARED lib/gks/plugin/zmqplugin.c)
@@ -928,7 +927,7 @@ if(NOT EMSCRIPTEN)
   target_compile_options(zmqplugin PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     zmqplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
 
   add_library(x11plugin SHARED lib/gks/plugin/x11plugin.c)
@@ -953,7 +952,7 @@ if(NOT EMSCRIPTEN)
   set_target_properties(
     x11plugin
     PROPERTIES
-      C_STANDARD 90
+      C_STANDARD 99
       C_EXTENSIONS OFF
       C_STANDARD_REQUIRED ON
       CXX_STANDARD 11
@@ -1020,7 +1019,7 @@ if(NOT EMSCRIPTEN)
   target_link_libraries(gtkplugin PUBLIC gks_static)
   set_target_properties(
     gtkplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
   target_compile_options(gtkplugin PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   string(APPEND GR_REPORT "- gtkplugin: No (not implemented yet)\n")
@@ -1039,7 +1038,7 @@ if(APPLE)
   target_compile_options(quartzplugin PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     quartzplugin
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON PREFIX "" SUFFIX "${GR_PLUGIN_SUFFIX}"
   )
 endif()
 
@@ -1129,16 +1128,19 @@ if(Qt6Widgets_FOUND AND Qt6Core_FOUND AND (NOT MINGW OR NOT CMAKE_SYSTEM_PROCESS
     lib/grm/grplot/gredit/AddElementWidget.cxx
     lib/grm/grplot/gredit/BoundingLogic.cxx
     lib/grm/grplot/gredit/BoundingObject.cxx
-    lib/grm/grplot/gredit/ColorPickerRGB.cxx
+    lib/grm/grplot/gredit/ColorPickerMixed.cxx
     lib/grm/grplot/gredit/CustomQListWidgetItem.cxx
     lib/grm/grplot/gredit/CustomTreeWidgetItem.cxx
     lib/grm/grplot/gredit/EditElementWidget.cxx
+    lib/grm/grplot/gredit/GRColorSlider.cxx
+    lib/grm/grplot/gredit/GRRGBPicker.cxx
     lib/grm/grplot/gredit/IconBarWidget.cxx
     lib/grm/grplot/gredit/PreviewTextWidget.cxx
     lib/grm/grplot/gredit/SelectionListWidget.cxx
     lib/grm/grplot/gredit/TableWidget.cxx
     lib/grm/grplot/gredit/TreeWidget.cxx
     lib/grm/grplot/GRPlotWidget.cxx
+    lib/grm/grplot/GRPlotHelpDialog.cxx
     lib/grm/grplot/qtterm/ArgsWrapper.cxx
     lib/grm/grplot/qtterm/Receiver.cxx
     lib/grm/grplot/Threadpool.cxx
@@ -1379,10 +1381,12 @@ if((Qt6Widgets_FOUND AND Qt6Core_FOUND AND Qt6Gui_FOUND) OR (Qt5Widgets_FOUND AN
       lib/grm/grplot/gredit/AddElementWidget.cxx
       lib/grm/grplot/gredit/BoundingLogic.cxx
       lib/grm/grplot/gredit/BoundingObject.cxx
-      lib/grm/grplot/gredit/ColorPickerRGB.cxx
+      lib/grm/grplot/gredit/ColorPickerMixed.cxx
       lib/grm/grplot/gredit/CustomQListWidgetItem.cxx
       lib/grm/grplot/gredit/CustomTreeWidgetItem.cxx
       lib/grm/grplot/gredit/EditElementWidget.cxx
+      lib/grm/grplot/gredit/GRColorSlider.cxx
+      lib/grm/grplot/gredit/GRRGBPicker.cxx
       lib/grm/grplot/gredit/IconBarWidget.cxx
       lib/grm/grplot/gredit/PreviewTextWidget.cxx
       lib/grm/grplot/gredit/SelectionListWidget.cxx
@@ -1392,6 +1396,7 @@ if((Qt6Widgets_FOUND AND Qt6Core_FOUND AND Qt6Gui_FOUND) OR (Qt5Widgets_FOUND AN
       lib/grm/grplot/GRPlotGUI.cxx
       lib/grm/grplot/GRPlotMainWindow.cxx
       lib/grm/grplot/GRPlotWidget.cxx
+      lib/grm/grplot/GRPlotHelpDialog.cxx
       lib/grm/grplot/qtterm/ArgsWrapper.cxx
       lib/grm/grplot/qtterm/Receiver.cxx
       lib/grm/grplot/Threadpool.cxx
@@ -1451,6 +1456,14 @@ if((Qt6Widgets_FOUND AND Qt6Core_FOUND AND Qt6Gui_FOUND) OR (Qt5Widgets_FOUND AN
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/GRPlotWidget.hxx -o
           ${CMAKE_CURRENT_BINARY_DIR}/moc_GRPlotWidget.cxx
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/GRPlotWidget.hxx
+      )
+      add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moc_GRPlotHelpDialog.cxx
+        COMMAND
+          ${QT_MOC_EXECUTABLE} -DGRDIR=\"$(GR_DIRECTORY)\" ${MOC_INCLUDE_FLAGS}
+          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/GRPlotHelpDialog.hxx -o
+          ${CMAKE_CURRENT_BINARY_DIR}/moc_GRPlotHelpDialog.cxx
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/GRPlotHelpDialog.hxx
       )
       add_custom_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moc_GRPlotMainWindow.cxx
@@ -1540,12 +1553,28 @@ if((Qt6Widgets_FOUND AND Qt6Core_FOUND AND Qt6Gui_FOUND) OR (Qt5Widgets_FOUND AN
         DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/CollapsibleSection.hxx
       )
       add_custom_command(
-        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moc_ColorPickerRGB.cxx
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moc_ColorPickerMixed.cxx
         COMMAND
           ${QT_MOC_EXECUTABLE} -DGRDIR=\"$(GR_DIRECTORY)\" ${MOC_INCLUDE_FLAGS}
-          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/ColorPickerRGB.hxx -o
-          ${CMAKE_CURRENT_BINARY_DIR}/moc_ColorPickerRGB.cxx
-        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/ColorPickerRGB.hxx
+          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/ColorPickerMixed.hxx -o
+          ${CMAKE_CURRENT_BINARY_DIR}/moc_ColorPickerMixed.cxx
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/ColorPickerMixed.hxx
+      )
+      add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moc_GRColorSlider.cxx
+        COMMAND
+          ${QT_MOC_EXECUTABLE} -DGRDIR=\"$(GR_DIRECTORY)\" ${MOC_INCLUDE_FLAGS}
+          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/GRColorSlider.hxx -o
+          ${CMAKE_CURRENT_BINARY_DIR}/moc_GRColorSlider.cxx
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/GRColorSlider.hxx
+      )
+      add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moc_GRRGBPicker.cxx
+        COMMAND
+          ${QT_MOC_EXECUTABLE} -DGRDIR=\"$(GR_DIRECTORY)\" ${MOC_INCLUDE_FLAGS}
+          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/GRRGBPicker.hxx -o
+          ${CMAKE_CURRENT_BINARY_DIR}/moc_GRRGBPicker.cxx
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/GRRGBPicker.hxx
       )
       add_custom_command(
         OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/moc_PreviewTextWidget.cxx
@@ -1600,14 +1629,17 @@ if((Qt6Widgets_FOUND AND Qt6Core_FOUND AND Qt6Gui_FOUND) OR (Qt5Widgets_FOUND AN
           ${CMAKE_CURRENT_BINARY_DIR}/moc_GRPlotDockWidget.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_GRPlotMainWindow.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_GRPlotWidget.cxx
+          ${CMAKE_CURRENT_BINARY_DIR}/moc_GRPlotHelpDialog.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_AddElementWidget.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_BoundingLogic.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_BoundingObject.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_CustomQListWidgetItem.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_CustomTreeWidgetItem.cxx
-          ${CMAKE_CURRENT_BINARY_DIR}/moc_ColorPickerRGB.cxx
+          ${CMAKE_CURRENT_BINARY_DIR}/moc_ColorPickerMixed.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_EditElementWidget.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_IconBarWidget.cxx
+          ${CMAKE_CURRENT_BINARY_DIR}/moc_GRColorSlider.cxx
+          ${CMAKE_CURRENT_BINARY_DIR}/moc_GRRGBPicker.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_PreviewTextWidget.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_SelectionListWidget.cxx
           ${CMAKE_CURRENT_BINARY_DIR}/moc_TableWidget.cxx
@@ -1625,13 +1657,16 @@ if((Qt6Widgets_FOUND AND Qt6Core_FOUND AND Qt6Gui_FOUND) OR (Qt5Widgets_FOUND AN
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/GRPlotDockWidget.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/GRPlotMainWindow.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/GRPlotWidget.hxx
+          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/GRPlotHelpDialog.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/AddElementWidget.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/BoundingLogic.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/BoundingObject.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/CustomQListWidgetItem.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/CustomTreeWidgetItem.hxx
-          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/ColorPickerRGB.hxx
+          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/ColorPickerMixed.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/EditElementWidget.hxx
+          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/GRColorSlider.hxx
+          ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/GRRGBPicker.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/IconBarWidget.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/PreviewTextWidget.hxx
           ${CMAKE_CURRENT_SOURCE_DIR}/lib/grm/grplot/gredit/SelectionListWidget.hxx
@@ -1983,7 +2018,7 @@ if(GR_BUILD_DEMOS)
   target_compile_options(gksdemo PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     gksdemo
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON
   )
 
   add_executable(grdemo lib/gr/demo.c)
@@ -1992,7 +2027,7 @@ if(GR_BUILD_DEMOS)
   target_compile_options(grdemo PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     grdemo
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON
   )
 
   add_subdirectory(lib/grm/test/public_api/grm grm_test_public_api)
@@ -2005,7 +2040,7 @@ if(GR_BUILD_GKSM)
   target_compile_options(gksm PRIVATE ${COMPILER_OPTION_ERROR_IMPLICIT})
   set_target_properties(
     gksm
-    PROPERTIES C_STANDARD 90 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON
+    PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF C_STANDARD_REQUIRED ON
   )
 endif()
 

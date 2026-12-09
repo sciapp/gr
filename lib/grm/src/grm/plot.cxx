@@ -192,6 +192,13 @@ static int error_code = GRM_ERROR_NONE;
 EventQueue *event_queue = nullptr;
 
 
+/* ~~~~~~~~~~~~~~~~~~~~~~~~~ kind aliases ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
+
+static const char *alias_to_kind[][2] = {
+    {"hist", "histogram"},
+    {"plot3", "line3"},
+};
+
 /* ~~~~~~~~~~~~~~~~~~~~~~~~~ kind to func ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
 
 static PlotFuncMapEntry kind_to_func[] = {{"line", plotLine},
@@ -275,9 +282,10 @@ const char *valid_subplot_keys[] = {"abs_height",
                                     "adjust_z_lim",
                                     "alpha",
                                     "angle_ticks",
+                                    "annotations",
                                     "aspect_ratio",
                                     "axes_mod",
-                                    "background_color",
+                                    "background_color", // TODO: Is this used at all?
                                     "bar_color",
                                     "bar_width",
                                     "col",
@@ -287,7 +295,6 @@ const char *valid_subplot_keys[] = {"abs_height",
                                     "fit_parents_width",
                                     "font",
                                     "font_precision",
-                                    "grid_element",
                                     "marginal_heatmap_kind",
                                     "keep_aspect_ratio",
                                     "keep_radii_axes",
@@ -298,13 +305,11 @@ const char *valid_subplot_keys[] = {"abs_height",
                                     "normalization",
                                     "only_square_aspect_ratio",
                                     "orientation",
-                                    "panzoom",
                                     "r_lim",
                                     "r_log",
                                     "rel_height",
                                     "rel_width",
                                     "resample_method",
-                                    "reset_ranges",
                                     "rotation",
                                     "row",
                                     "row_span",
@@ -341,13 +346,12 @@ const char *valid_subplot_keys[] = {"abs_height",
                                     "z_lim",
                                     "z_log",
                                     nullptr};
-const char *valid_series_keys[] = {"a",
-                                   "algorithm",
+const char *valid_series_keys[] = {"algorithm",
                                    "bin_width",
                                    "bin_edges",
                                    "bin_counts",
                                    "border_width",
-                                   "border_color_ind",
+                                   "border_color",
                                    "c",
                                    "c_dims",
                                    "c_range",
@@ -365,7 +369,7 @@ const char *valid_series_keys[] = {"a",
                                    "face_color",
                                    "fill_int_style",
                                    "fill_style",
-                                   "foreground_color",
+                                   "foreground_color", // TODO: Is this used at all?
                                    "indices",
                                    "inner_series",
                                    "int_limits_high",
@@ -373,11 +377,11 @@ const char *valid_series_keys[] = {"a",
                                    "isovalue",
                                    "label",
                                    "labels",
-                                   "line_color_ind",
+                                   "line_color",
                                    "line_spec",
                                    "line_type",
                                    "line_width",
-                                   "marker_color_ind",
+                                   "marker_color",
                                    "marker_size",
                                    "marker_type",
                                    "molecule_symbols",
@@ -419,20 +423,20 @@ const char *valid_series_keys[] = {"a",
 /* If multiple formats are supported use `|` as separator
  * Example: "i|s" for supporting both integer and strings */
 /* TODO: type for format "s"? */
-static StringMapEntry key_to_formats[] = {{"a", "A"},
-                                          {"abs_height", "d"},
+static StringMapEntry key_to_formats[] = {{"abs_height", "d"},
                                           {"abs_width", "d"},
                                           {"algorithm", "i|s"},
                                           {"adjust_x_lim", "i"},
                                           {"adjust_y_lim", "i"},
                                           {"adjust_z_lim", "i"},
                                           {"alpha", "d"},
+                                          {"annotations", "a"},
                                           {"aspect_ratio", "d"},
                                           {"append_plots", "i"},
                                           {"axes_mod", "a"},
-                                          {"background_color", "i"},
+                                          {"background_color", "D|i"},
                                           {"bar_color", "D|i"},
-                                          {"border_color_ind", "i"},
+                                          {"border_color", "D|i"},
                                           {"border_width", "d"},
                                           {"c", "D|I"},
                                           {"c_dims", "I"},
@@ -455,8 +459,7 @@ static StringMapEntry key_to_formats[] = {{"a", "A"},
                                           {"fit_parents_width", "i"},
                                           {"font", "i"},
                                           {"font_precision", "i"},
-                                          {"foreground_color", "D"},
-                                          {"grid_element", "s"},
+                                          {"foreground_color", "D|i"},
                                           {"hold_plots", "i"},
                                           {"int_limits_high", "D"},
                                           {"int_limits_low", "D"},
@@ -466,20 +469,19 @@ static StringMapEntry key_to_formats[] = {{"a", "A"},
                                           {"label", "s"},
                                           {"labels", "S"},
                                           {"levels", "i"},
-                                          {"line_color_ind", "i"},
+                                          {"line_color", "D|i"},
                                           {"line_spec", "s"},
                                           {"line_type", "i"},
                                           {"line_width", "d"},
                                           {"location", "i"},
                                           {"marginal_heatmap_kind", "s"},
-                                          {"marker_color_ind", "i"},
+                                          {"marker_color", "D|i"},
                                           {"marker_size", "d"},
                                           {"marker_type", "i|D"},
                                           {"molecule_symbols", "S"},
                                           {"num_bins", "i"},
                                           {"only_square_aspect_ratio", "i"},
                                           {"orientation", "s"},
-                                          {"panzoom", "D"},
                                           {"r", "D|I"},
                                           {"r_lim", "D"},
                                           {"r_range", "D"},
@@ -490,7 +492,6 @@ static StringMapEntry key_to_formats[] = {{"a", "A"},
                                           {"rel_height", "d"},
                                           {"rel_width", "d"},
                                           {"resample_method", "s|i"},
-                                          {"reset_ranges", "i"},
                                           {"rotation", "d"},
                                           {"row", "i|I"},
                                           {"row_span", "i|I"},
@@ -498,7 +499,7 @@ static StringMapEntry key_to_formats[] = {{"a", "A"},
                                           {"spin_style", "i"},
                                           {"spin_x", "D"},
                                           {"spin_y", "D"},
-                                          {"spin_y", "D"},
+                                          {"spin_z", "D"},
                                           {"step_where", "s"},
                                           {"style", "s"},
                                           {"subplot", "D"},
@@ -527,7 +528,6 @@ static StringMapEntry key_to_formats[] = {{"a", "A"},
                                           {"y", "D"},
                                           {"y_bins", "i"},
                                           {"y_flip", "i"},
-                                          {"y_form", "i"},
                                           {"y_grid", "i"},
                                           {"y_label", "s"},
                                           {"y_lim", "D"},
@@ -1123,16 +1123,6 @@ grm_error_t plotPreSubplot(grm_args_t *subplot_args)
   logger((stderr, "Pre subplot processing\n"));
 
   grm_args_values(subplot_args, "kind", "s", &kind);
-  if (strcmp(kind, "hist") == 0)
-    {
-      kind = "histogram";
-      grm_args_push(subplot_args, "kind", "s", kind);
-    }
-  else if (strcmp(kind, "plot3") == 0)
-    {
-      kind = "line3";
-      grm_args_push(subplot_args, "kind", "s", kind);
-    }
   logger((stderr, "Got keyword \"kind\" with value \"%s\"\n", kind));
   if (!strEqualsAny(kind, "nonuniform_polar_heatmap", "polar_heatmap", "polar_histogram", "polar_line", "polar_scatter",
                     "wireframe", "surface", "line3", "scatter3", "trisurface", "volume", "isosurface", "barplot",
@@ -1519,6 +1509,8 @@ void plotPostSubplot(grm_args_t *subplot_args)
     {
       plotDrawPolarAxes(subplot_args);
     }
+
+  plotDrawAnnotations(subplot_args);
 }
 
 grm_error_t plotGetArgsInHierarchy(grm_args_t *args, const char **hierarchy_name_start_ptr, const char *key,
@@ -1632,7 +1624,9 @@ grm_error_t plotLine(grm_args_t *subplot_args)
       double x_min, x_max, y_min, y_max;
       const char *x_axis_ref, *y_axis_ref;
       double line_width, border_width, marker_size;
-      int line_color_ind, line_type, border_color_ind, marker_color_ind;
+      int line_type, color_ind;
+      double *color_rgb = nullptr;
+      unsigned int color_rgb_length;
       std::string prefix = "";
       auto sub_group = global_creator->createSeries("line");
       group->append(sub_group);
@@ -1684,16 +1678,31 @@ grm_error_t plotLine(grm_args_t *subplot_args)
         sub_group->setAttribute("line_width", line_width);
       if (grm_args_values(*current_series, "line_type", "i", &line_type))
         sub_group->setAttribute("line_type", line_type);
-      if (grm_args_values(*current_series, "line_color_ind", "i", &line_color_ind))
-        sub_group->setAttribute("line_color_ind", line_color_ind);
+      if (grm_args_values(*current_series, "line_color", "i", &color_ind))
+        sub_group->setAttribute("line_color", color_ind);
+      else if (grm_args_first_value(*current_series, "line_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["line_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("line_color", "line_color_rgb" + str);
+        }
       if (grm_args_values(*current_series, "marker_type", "i", &marker_type))
         sub_group->setAttribute("marker_type", marker_type);
       if (grm_args_values(*current_series, "marker_size", "d", &marker_size))
         sub_group->setAttribute("marker_size", marker_size);
-      if (grm_args_values(*current_series, "marker_color_ind", "i", &marker_color_ind))
-        sub_group->setAttribute("marker_color_ind", marker_color_ind);
-      if (grm_args_values(*current_series, "border_color_ind", "i", &border_color_ind))
-        sub_group->setAttribute("border_color_ind", border_color_ind);
+      if (grm_args_values(*current_series, "marker_color", "i", &color_ind))
+        sub_group->setAttribute("marker_color", color_ind);
+      else if (grm_args_first_value(*current_series, "marker_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["marker_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("marker_color", "marker_color_rgb" + str);
+        }
+      if (grm_args_values(*current_series, "border_color", "i", &color_ind))
+        sub_group->setAttribute("border_color", color_ind);
+      else if (grm_args_first_value(*current_series, "border_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["border_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("border_color", "border_color_rgb" + str);
+        }
       if (grm_args_values(*current_series, "border_width", "d", &border_width))
         sub_group->setAttribute("border_width", border_width);
 
@@ -1771,6 +1780,8 @@ grm_error_t plotStairs(grm_args_t *subplot_args)
       const char *x_axis_ref, *y_axis_ref;
       double line_width;
       int line_color_ind, line_type;
+      double *line_color_rgb = nullptr;
+      unsigned int line_color_rgb_length;
       std::string prefix = "";
       auto sub_group = global_creator->createSeries("stairs");
       group->append(sub_group);
@@ -1821,8 +1832,14 @@ grm_error_t plotStairs(grm_args_t *subplot_args)
         sub_group->setAttribute("line_width", line_width);
       if (grm_args_values(*current_series, "line_type", "i", &line_type))
         sub_group->setAttribute("line_type", line_type);
-      if (grm_args_values(*current_series, "line_color_ind", "i", &line_color_ind))
-        sub_group->setAttribute("line_color_ind", line_color_ind);
+      if (grm_args_values(*current_series, "line_color", "i", &line_color_ind))
+        sub_group->setAttribute("line_color", line_color_ind);
+      else if (grm_args_first_value(*current_series, "line_color", "D", &line_color_rgb, &line_color_rgb_length))
+        {
+          (*context)["line_color_rgb" + str] =
+              std::vector<double>(line_color_rgb, line_color_rgb + line_color_rgb_length);
+          sub_group->setAttribute("line_color", "line_color_rgb" + str);
+        }
       if (grm_args_values(*current_series, "step_where", "s", &where)) sub_group->setAttribute("step_where", where);
 
       global_root->setAttribute("_id", ++id);
@@ -1863,7 +1880,9 @@ grm_error_t plotScatter(grm_args_t *subplot_args)
       const char *x_axis_ref, *y_axis_ref;
       char *label;
       double marker_size, border_width;
-      int marker_color_ind, border_color_ind;
+      int color_ind;
+      double *color_rgb = nullptr;
+      unsigned int color_rgb_length;
       std::string prefix = "";
 
       grm_args_first_value(*current_series, "x", "D", &x, &x_length);
@@ -1898,10 +1917,20 @@ grm_error_t plotScatter(grm_args_t *subplot_args)
         sub_group->setAttribute("marker_type", marker_type);
       if (grm_args_values(*current_series, "marker_size", "d", &marker_size))
         sub_group->setAttribute("marker_size", marker_size);
-      if (grm_args_values(*current_series, "marker_color_ind", "i", &marker_color_ind))
-        sub_group->setAttribute("marker_color_ind", marker_color_ind);
-      if (grm_args_values(*current_series, "border_color_ind", "i", &border_color_ind))
-        sub_group->setAttribute("border_color_ind", border_color_ind);
+      if (grm_args_values(*current_series, "marker_color", "i", &color_ind))
+        sub_group->setAttribute("marker_color", color_ind);
+      else if (grm_args_first_value(*current_series, "marker_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["marker_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("marker_color", "marker_color_rgb" + str);
+        }
+      if (grm_args_values(*current_series, "border_color", "i", &color_ind))
+        sub_group->setAttribute("border_color", color_ind);
+      else if (grm_args_first_value(*current_series, "border_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["border_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("border_color", "border_color_rgb" + str);
+        }
       if (grm_args_values(*current_series, "border_width", "d", &border_width))
         sub_group->setAttribute("border_width", border_width);
 
@@ -1914,7 +1943,7 @@ grm_error_t plotScatter(grm_args_t *subplot_args)
         }
       if (grm_args_values(*current_series, "c", "i", &c_index))
         {
-          sub_group->setAttribute("marker_color_ind", c_index);
+          sub_group->setAttribute("marker_color", c_index);
         }
 
       if (z != nullptr || c != nullptr)
@@ -2031,6 +2060,8 @@ grm_error_t plotStem(grm_args_t *subplot_args)
       const char *x_axis_ref, *y_axis_ref;
       double line_width;
       int line_type, line_color_ind;
+      double *line_color_rgb = nullptr;
+      unsigned int line_color_rgb_length;
       std::string prefix;
 
       auto sub_group = global_creator->createSeries("stem");
@@ -2077,8 +2108,14 @@ grm_error_t plotStem(grm_args_t *subplot_args)
         sub_group->setAttribute("line_width", line_width);
       if (grm_args_values(*current_series, "line_type", "i", &line_type))
         sub_group->setAttribute("line_type", line_type);
-      if (grm_args_values(*current_series, "line_color_ind", "i", &line_color_ind))
-        sub_group->setAttribute("line_color_ind", line_color_ind);
+      if (grm_args_values(*current_series, "line_color", "i", &line_color_ind))
+        sub_group->setAttribute("line_color", line_color_ind);
+      else if (grm_args_first_value(*current_series, "line_color", "D", &line_color_rgb, &line_color_rgb_length))
+        {
+          (*context)["line_color_rgb" + str] =
+              std::vector<double>(line_color_rgb, line_color_rgb + line_color_rgb_length);
+          sub_group->setAttribute("line_color", "line_color_rgb" + str);
+        }
 
       global_root->setAttribute("_id", ++id);
       if (series_args != nullptr) break;
@@ -2124,10 +2161,10 @@ grm_error_t plotHistogram(grm_args_t *subplot_args)
         {
           std::vector<double> bar_color_rgb_vec(bar_color_rgb, bar_color_rgb + 3);
           (*context)["fill_color_rgb" + str] = bar_color_rgb_vec;
-          sub_group->setAttribute("fill_color_rgb", "fill_color_rgb" + str);
+          sub_group->setAttribute("fill_color", "fill_color_rgb" + str);
         }
       if (grm_args_values(subplot_args, "bar_color", "i", &bar_color_index))
-        sub_group->setAttribute("fill_color_ind", bar_color_index);
+        sub_group->setAttribute("fill_color", bar_color_index);
       if (grm_args_values(subplot_args, "fill_style", "i", &fill_style))
         sub_group->setAttribute("fill_style", fill_style);
       if (grm_args_values(subplot_args, "fill_int_style", "i", &fill_int_style))
@@ -2138,10 +2175,10 @@ grm_error_t plotHistogram(grm_args_t *subplot_args)
         {
           std::vector<double> edge_color_rgb_vec(edge_color_rgb, edge_color_rgb + 3);
           (*context)["line_color_rgb" + str] = edge_color_rgb_vec;
-          sub_group->setAttribute("line_color_rgb", "line_color_rgb" + str);
+          sub_group->setAttribute("line_color", "line_color_rgb" + str);
         }
       if (grm_args_values(*current_series, "edge_color", "i", &edge_color_index))
-        sub_group->setAttribute("line_color_ind", edge_color_index);
+        sub_group->setAttribute("line_color", edge_color_index);
 
       if (grm_args_first_value(*current_series, "bins", "D", &bins, &num_bins))
         {
@@ -2256,10 +2293,9 @@ grm_error_t plotBarplot(grm_args_t *subplot_args)
         {
           std::vector<double> bar_color_rgb_vec(bar_color_rgb, bar_color_rgb + 3);
           (*context)["fill_color_rgb" + id_str] = bar_color_rgb_vec;
-          sub_group->setAttribute("fill_color_rgb", "fill_color_rgb" + id_str);
+          sub_group->setAttribute("fill_color", "fill_color_rgb" + id_str);
         }
-      if (grm_args_values(subplot_args, "bar_color", "i", &bar_color))
-        sub_group->setAttribute("fill_color_ind", bar_color);
+      if (grm_args_values(subplot_args, "bar_color", "i", &bar_color)) sub_group->setAttribute("fill_color", bar_color);
       if (grm_args_values(subplot_args, "fill_style", "i", &fill_style))
         sub_group->setAttribute("fill_style", fill_style);
       if (grm_args_values(subplot_args, "fill_int_style", "i", &fill_int_style))
@@ -2275,10 +2311,10 @@ grm_error_t plotBarplot(grm_args_t *subplot_args)
         {
           std::vector<double> edge_color_rgb_vec(edge_color_rgb, edge_color_rgb + 3);
           (*context)["line_color_rgb" + id_str] = edge_color_rgb_vec;
-          sub_group->setAttribute("line_color_rgb", "line_color_rgb" + id_str);
+          sub_group->setAttribute("line_color", "line_color_rgb" + id_str);
         }
       if (grm_args_values(*current_series, "edge_color", "i", &edge_color))
-        sub_group->setAttribute("line_color_ind", edge_color);
+        sub_group->setAttribute("line_color", edge_color);
       if (grm_args_values(*current_series, "edge_width", "d", &edge_width))
         sub_group->setAttribute("edge_width", edge_width);
       if (grm_args_values(*current_series, "x_range", "dd", &x_min, &x_max))
@@ -2352,7 +2388,6 @@ grm_error_t plotBarplot(grm_args_t *subplot_args)
           int cumulative_y_index = 0;
           double *inner_y = nullptr;
           unsigned int inner_y_length = 0;
-          int color_save_spot = 1000;
 
           for (inner_series_index = 0; inner_series_index < inner_series_length; inner_series_index++)
             {
@@ -2391,10 +2426,9 @@ grm_error_t plotBarplot(grm_args_t *subplot_args)
                     }
                   else if (inner_c_rgb != nullptr)
                     {
-                      global_render->setColorRep(sub_group, color_save_spot, inner_c_rgb[i * 3], inner_c_rgb[i * 3 + 1],
-                                                 inner_c_rgb[i * 3 + 2]);
-                      c_vec.push_back(color_save_spot);
-                      ++color_save_spot;
+                      c_rgb_vec.push_back(inner_c_rgb[i * 3]);
+                      c_rgb_vec.push_back(inner_c_rgb[i * 3 + 1]);
+                      c_rgb_vec.push_back(inner_c_rgb[i * 3 + 2]);
                       inner_c_exists = true;
                     }
                   else
@@ -2405,19 +2439,15 @@ grm_error_t plotBarplot(grm_args_t *subplot_args)
                         }
                       else if (c_rgb != nullptr)
                         {
-                          global_render->setColorRep(sub_group, color_save_spot, c_rgb[inner_series_index * 3],
-                                                     c_rgb[inner_series_index * 3 + 1],
-                                                     c_rgb[inner_series_index * 3 + 2]);
-                          c_vec.push_back(color_save_spot);
-                          ++color_save_spot;
+                          c_rgb_vec.push_back(c_rgb[inner_series_index * 3]);
+                          c_rgb_vec.push_back(c_rgb[inner_series_index * 3 + 1]);
+                          c_rgb_vec.push_back(c_rgb[inner_series_index * 3 + 2]);
                         }
                       else
                         {
                           c_vec.push_back(-1);
                         }
                     }
-
-                  cleanupAndSetErrorIf(color_save_spot > 1256, GRM_ERROR_INTERNAL);
 
                   if (cumulative_y_index + i < y_labels_length)
                     {
@@ -2440,9 +2470,16 @@ grm_error_t plotBarplot(grm_args_t *subplot_args)
            * data exists */
           if (inner_c_exists)
             {
-              (*context)["c_ind" + id_str] = c_vec;
-              sub_group->setAttribute("color_ind_values", "c_ind" + id_str);
-              sub_group->removeAttribute("color_rgb_values");
+              if (!c_vec.empty())
+                {
+                  (*context)["c_ind" + id_str] = c_vec;
+                  sub_group->setAttribute("color_ind_values", "c_ind" + id_str);
+                }
+              else
+                {
+                  (*context)["c_rgb" + id_str] = c_rgb_vec;
+                  sub_group->setAttribute("color_rgb_values", "c_rgb" + id_str);
+                }
             }
         }
       else
@@ -3558,7 +3595,9 @@ grm_error_t plotPolarLine(grm_args_t *subplot_args)
       auto sub_group = global_creator->createSeries("polar_line");
       int clip_negative = 0, marker_type;
       double line_width, border_width, marker_size;
-      int line_type, line_color_ind, border_color_ind, marker_color_ind;
+      int line_type, color_ind;
+      double *color_rgb = nullptr;
+      unsigned int color_rgb_length;
       std::string prefix = "";
       group->append(sub_group);
 
@@ -3604,16 +3643,31 @@ grm_error_t plotPolarLine(grm_args_t *subplot_args)
         sub_group->setAttribute("line_width", line_width);
       if (grm_args_values(*current_series, "line_type", "i", &line_type))
         sub_group->setAttribute("line_type", line_type);
-      if (grm_args_values(*current_series, "line_color_ind", "i", &line_color_ind))
-        sub_group->setAttribute("line_color_ind", line_color_ind);
+      if (grm_args_values(*current_series, "line_color", "i", &color_ind))
+        sub_group->setAttribute("line_color", color_ind);
+      else if (grm_args_first_value(*current_series, "line_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["line_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("line_color", "line_color_rgb" + str);
+        }
       if (grm_args_values(*current_series, "marker_type", "i", &marker_type))
         sub_group->setAttribute("marker_type", marker_type);
       if (grm_args_values(*current_series, "marker_size", "d", &marker_size))
         sub_group->setAttribute("marker_size", marker_size);
-      if (grm_args_values(*current_series, "marker_color_ind", "i", &marker_color_ind))
-        sub_group->setAttribute("marker_color_ind", marker_color_ind);
-      if (grm_args_values(*current_series, "border_color_ind", "i", &border_color_ind))
-        sub_group->setAttribute("border_color_ind", border_color_ind);
+      if (grm_args_values(*current_series, "marker_color", "i", &color_ind))
+        sub_group->setAttribute("marker_color", color_ind);
+      else if (grm_args_first_value(*current_series, "marker_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["marker_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("marker_color", "marker_color_rgb" + str);
+        }
+      if (grm_args_values(*current_series, "border_color", "i", &color_ind))
+        sub_group->setAttribute("border_color", color_ind);
+      else if (grm_args_first_value(*current_series, "border_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["border_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("border_color", "border_color_rgb" + str);
+        }
       if (grm_args_values(*current_series, "border_width", "d", &border_width))
         sub_group->setAttribute("border_width", border_width);
 
@@ -3788,11 +3842,9 @@ grm_error_t plotPolarHistogram(grm_args_t *subplot_args)
   grm_args_values(subplot_args, "series", "A", &series);
 
   /* edge_color */
-  if (grm_args_values(*series, "edge_color", "i", &edge_color))
-    series_group->setAttribute("line_color_ind", edge_color);
+  if (grm_args_values(*series, "edge_color", "i", &edge_color)) series_group->setAttribute("line_color", edge_color);
   /* face_color */
-  if (grm_args_values(*series, "face_color", "i", &face_color))
-    series_group->setAttribute("fill_color_ind", face_color);
+  if (grm_args_values(*series, "face_color", "i", &face_color)) series_group->setAttribute("fill_color", face_color);
   if (grm_args_values(subplot_args, "fill_style", "i", &fill_style))
     series_group->setAttribute("fill_style", fill_style);
   if (grm_args_values(subplot_args, "fill_int_style", "i", &fill_int_style))
@@ -4263,10 +4315,10 @@ grm_error_t plotDrawAxes(grm_args_t *args, unsigned int pass)
                       int tick_color;
                       tick_color = *reinterpret_cast<int *>(tick_arg->value_ptr);
 
-                      if ((*tick_modification_map)[axis_id][tick_value].count("line_color_ind") > 0)
-                        (*tick_modification_map)[axis_id][tick_value]["line_color_ind"] = GRM::Value(tick_color);
+                      if ((*tick_modification_map)[axis_id][tick_value].count("line_color") > 0)
+                        (*tick_modification_map)[axis_id][tick_value]["line_color"] = GRM::Value(tick_color);
                       else
-                        (*tick_modification_map)[axis_id][tick_value].emplace("line_color_ind", tick_color);
+                        (*tick_modification_map)[axis_id][tick_value].emplace("line_color", tick_color);
                       logger((stderr, "Got tick_color \"%i\"\n", tick_color));
                     }
                   else if (strcmp(tick_arg->key, "line_spec") == 0)
@@ -4456,10 +4508,10 @@ grm_error_t plotDrawAxes(grm_args_t *args, unsigned int pass)
                       int tick_label_color;
                       tick_label_color = *reinterpret_cast<int *>(tick_arg->value_ptr);
 
-                      if ((*tick_modification_map)[axis_id][tick_value].count("text_color_ind") > 0)
-                        (*tick_modification_map)[axis_id][tick_value]["text_color_ind"] = GRM::Value(tick_label_color);
+                      if ((*tick_modification_map)[axis_id][tick_value].count("text_color") > 0)
+                        (*tick_modification_map)[axis_id][tick_value]["text_color"] = GRM::Value(tick_label_color);
                       else
-                        (*tick_modification_map)[axis_id][tick_value].emplace("text_color_ind", tick_label_color);
+                        (*tick_modification_map)[axis_id][tick_value].emplace("text_color", tick_label_color);
                       logger((stderr, "Got tick_label_color \"%i\"\n", tick_label_color));
                     }
                   else if (strcmp(tick_arg->key, "font") == 0)
@@ -4850,6 +4902,97 @@ grm_error_t plotDrawErrorBars(grm_args_t *series_args, unsigned int x_length)
     }
   sub_group->setAttribute("z_index", 3);
 
+  return GRM_ERROR_NONE;
+}
+
+grm_error_t plotDrawAnnotations(grm_args_t *args)
+{
+  grm_args_t *annotations = nullptr;
+
+  if (grm_args_values(args, "annotations", "a", &annotations))
+    {
+      grm_args_iterator_t *label_it = grm_args_iter(annotations);
+      grm_arg_t *label_arg;
+      while ((label_arg = label_it->next(label_it)) != nullptr)
+        {
+          logger((stderr, "Got label value \"%s\" in \"annotations\"\n", label_arg->key));
+
+          grm_args_t **label_mods;
+          if (!grm_args_values(annotations, label_arg->key, "A", &label_mods))
+            {
+              logger((stderr, "Expected an array of sub containers for label \"%s\" in \"annotations\"\n",
+                      label_arg->key));
+              continue;
+            }
+          grm_args_t **current_label_mod = label_mods;
+
+          while (*current_label_mod != nullptr)
+            {
+              double x, y, char_height = 0;
+              const char *label_value;
+              int world_coordinates = 0; // wc
+
+              if (!grm_args_values(*current_label_mod, "text", "s", &label_value))
+                {
+                  logger((stderr, "Expected a string for \"text\".\n"));
+                  ++current_label_mod;
+                  continue;
+                }
+
+              if (!grm_args_values(*current_label_mod, "x", "d", &x))
+                {
+                  logger((stderr, "Expected a number (integer or double) for \"x\".\n"));
+                  ++current_label_mod;
+                  continue;
+                }
+
+              if (!grm_args_values(*current_label_mod, "y", "d", &y))
+                {
+                  logger((stderr, "Expected a number (integer or double) for \"y\".\n"));
+                  ++current_label_mod;
+                  continue;
+                }
+
+              if (!grm_args_values(*current_label_mod, "world_coordinates", "i", &world_coordinates))
+                logger((stderr, "Expected an integer (0 or 1) for \"world_coordinates\".\n"));
+
+              if (!grm_args_values(*current_label_mod, "char_height", "d", &char_height))
+                logger((stderr, "Expected a double number for \"char_height\".\n"));
+
+              auto overlay = edit_figure->querySelectors("overlay");
+              if (overlay == nullptr)
+                {
+                  overlay = global_creator->createOverlay();
+                  edit_figure->appendChild(overlay);
+                }
+
+              auto text =
+                  global_creator->createText(x, y, label_value, static_cast<CoordinateSpace>(world_coordinates));
+              text->setAttribute("text_align_vertical", 4);
+              text->setAttribute("text_align_horizontal", 1);
+              if (char_height != 0) text->setAttribute("char_height", char_height);
+
+              if (world_coordinates == 0)
+                {
+                  auto current_central_region_element_locked = current_central_region_element.lock();
+                  current_central_region_element_locked->appendChild(text);
+                }
+              else if (world_coordinates == 1)
+                {
+                  auto overlay_element = global_creator->createOverlayElement(x, y, "text");
+                  overlay_element->setAttribute("z_index", 10);
+                  overlay_element->setAttribute("world_coordinates", world_coordinates);
+                  overlay->appendChild(overlay_element);
+
+                  overlay_element->setAttribute("text_align_vertical", 5);
+                  overlay_element->setAttribute("text_align_horizontal", 1);
+                  overlay_element->appendChild(text);
+                }
+
+              ++current_label_mod;
+            }
+        }
+    }
   return GRM_ERROR_NONE;
 }
 
@@ -6717,11 +6860,38 @@ int grm_merge_named(const grm_args_t *args, const char *identificator)
   return grm_merge_extended(args, 0, identificator);
 }
 
+void normalizeKinds(grm_args_t *subplot_args)
+{
+  char **kinds;
+  unsigned int kinds_len;
+
+  grm_args_first_value(subplot_args, "kind", "S", &kinds, &kinds_len);
+  std::vector<const char *> normalized_kinds;
+  normalized_kinds.reserve(kinds_len);
+  while (*kinds != nullptr)
+    {
+      int i;
+      for (i = 0; i < arraySize(alias_to_kind); ++i)
+        {
+          if (strcmp(*kinds, alias_to_kind[i][0]) == 0)
+            {
+              normalized_kinds.push_back(alias_to_kind[i][1]);
+              break;
+            }
+        }
+      if (i == arraySize(alias_to_kind)) normalized_kinds.push_back(*kinds);
+      ++kinds;
+    }
+  grm_args_push(subplot_args, "kind", "nS", kinds_len, normalized_kinds.data());
+}
+
 int plotProcessSubplotArgs(grm_args_t *subplot_args)
 {
   PlotFunc plot_func;
   char *kind;
   char **kinds;
+  char **normalized_kinds;
+  char **kind_ptr;
   unsigned int kinds_len = 0;
   int keep_aspect_ratio, location, adjust_x_lim, adjust_y_lim, only_square_aspect_ratio;
   double *subplot;
@@ -6730,19 +6900,11 @@ int plotProcessSubplotArgs(grm_args_t *subplot_args)
   int use_grplot_changes = 0;
 
   auto group = (!current_dom_element.expired()) ? current_dom_element.lock() : edit_figure->lastChildElement();
-  grm_args_values(subplot_args, "kind", "s", &kind);
-  grm_args_first_value(subplot_args, "kind", "nS", &kinds, &kinds_len);
 
-  if (strcmp(kind, "hist") == 0)
-    {
-      kind = (char *)"histogram";
-      grm_args_push(subplot_args, "kind", "s", kind);
-    }
-  else if (strcmp(kind, "plot3") == 0)
-    {
-      kind = (char *)"line3";
-      grm_args_push(subplot_args, "kind", "s", kind);
-    }
+  normalizeKinds(subplot_args);
+
+  grm_args_first_value(subplot_args, "kind", "S", &kinds, &kinds_len);
+  kind = kinds[0];
   group->setAttribute("_kind", kind);
   logger((stderr, "Got keyword \"kind\" with value \"%s\"\n", kind));
 
@@ -6828,7 +6990,11 @@ int plotProcessSubplotArgs(grm_args_t *subplot_args)
       while (*current_series != nullptr)
         {
           if (!grm_args_values(*current_series, "series_kind", "s", &kind))
-            grm_args_values(subplot_args, "kind", "s", &kind);
+            {
+              unsigned int series_id;
+              grm_args_values(*current_series, "array_index", "i", &series_id);
+              kind = (kinds_len > series_id) ? kinds[series_id] : kinds[0];
+            }
           if (!plotFuncMapAt(plot_func_map, kind, &plot_func)) return 0;
           series_args = *current_series;
           if ((error_code = plot_func(subplot_args)) != GRM_ERROR_NONE) return 0;
