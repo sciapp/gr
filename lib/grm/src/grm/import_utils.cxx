@@ -65,6 +65,7 @@ static std::map<std::string, const char *> key_to_types{
     {"rotation", "d"},
     {"scale", "i"},
     {"scatter_z", "i"},
+    {"skip_lines", "i"},
     {"spin_style", "i"},
     {"stairs", "i"},
     {"step_where", "s"},
@@ -616,12 +617,15 @@ std::vector<std::string> singleTokenConverter(std::string token, grm_args_t *arg
                   fprintf(stderr, "Not enough data for %s parameter\n", container_search->first.c_str());
                 }
             }
-          size_t pos_a;
-          /* sometimes a parameter can be given by different types, the 'if' makes sure the correct one is used
-           */
-          if ((pos_a = value.find(',')) != std::string::npos && (strEqualsAny(search->second, "i", "d", "s")))
+
+          if (search->first == "bar_color" || search->first == "edge_color")
             {
-              if (search.operator++()->second != NULL) search = search.operator++();
+              // needed since both keys are doubled inside the map with different values
+              size_t pos_a;
+              if ((pos_a = value.find(',')) == std::string::npos && (strEqualsAny(search->second, "i", "d", "s")))
+                {
+                  search = search.operator++();
+                }
             }
 
           /* different types */
@@ -690,6 +694,10 @@ std::vector<std::string> singleTokenConverter(std::string token, grm_args_t *arg
                         {
                           // needed since test.dat and a simple molecule dataset are the same parse wise
                           input_flags.xyz_molecule_file = std::stoi(value);
+                        }
+                      else if (strcmp(search->first.c_str(), "skip_lines") == 0)
+                        {
+                          input_flags.skip_lines = std::stoi(value);
                         }
                       else
                         {
