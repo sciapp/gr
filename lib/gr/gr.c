@@ -11101,12 +11101,12 @@ int gr_inqcolorfromrgb(double red, double green, double blue)
   if (share_colormap)
     {
       /* Exact match with shared colormap */
-      color = gr_inqnearestcolorfromrgb(red, green, blue, 0, 999, 0.0, NULL);
+      color = gr_inqnearestcolorfromrgb(red, green, blue, 0, 999, DBL_EPSILON, NULL);
     }
   else
     {
       /* Exact match */
-      color = gr_inqnearestcolorfromrgb(red, green, blue, 1000, 1255, 0.0, NULL);
+      color = gr_inqnearestcolorfromrgb(red, green, blue, 1000, 1255, DBL_EPSILON, NULL);
     }
 
   if (color != -1)
