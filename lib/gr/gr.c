@@ -11094,26 +11094,56 @@ int gr_inqnearestcolorfromrgb(double red, double green, double blue, int exclude
 
 int gr_inqcolorfromrgb(double red, double green, double blue)
 {
-  int color, ind;
+  int color;
+  int rr, gg, bb;
+  int best_color = 80;
+  double best_distance = DBL_MAX;
 
   check_autoinit;
+
+  rr = nint(red * 255.0);
+  gg = nint(green * 255.0);
+  bb = nint(blue * 255.0);
+
+  if (rr < 0)
+    rr = 0;
+  else if (rr > 255)
+    rr = 255;
+
+  if (gg < 0)
+    gg = 0;
+  else if (gg > 255)
+    gg = 255;
+
+  if (bb < 0)
+    bb = 0;
+  else if (bb > 255)
+    bb = 255;
+
+  uint32_t rgbmask = (uint32_t)rr | ((uint32_t)gg << 8) | ((uint32_t)bb << 16);
 
   if (share_colormap)
     {
       /* Exact match with shared colormap */
-      color = gr_inqnearestcolorfromrgb(red, green, blue, 0, 999, DBL_EPSILON, NULL);
-    }
-  else
-    {
-      /* Exact match */
-      color = gr_inqnearestcolorfromrgb(red, green, blue, 1000, 1255, DBL_EPSILON, NULL);
+      for (color = 1000; color < 1256; color++)
+        {
+          if (rgb[color] == rgbmask)
+            {
+              setcolorrep(color, red, green, blue);
+              return color;
+            }
+        }
     }
 
-  if (color != -1)
+  /* Exact match */
+  for (color = 80; color < 980; color++)
     {
-      setcolorrep(color, red, green, blue);
-      used[color] = 1;
-      return color;
+      if (rgb[color] == rgbmask)
+        {
+          setcolorrep(color, red, green, blue);
+          used[color] = 1;
+          return color;
+        }
     }
 
   /* Allocate an unused entry */
@@ -11128,9 +11158,24 @@ int gr_inqcolorfromrgb(double red, double green, double blue)
     }
 
   /* Find nearest color */
-  ind = gr_inqnearestcolorfromrgb(red, green, blue, -1, -1, DBL_MAX, NULL);
+  for (color = 80; color < 980; color++)
+    {
+      uint32_t value = rgb[color];
 
-  return ind;
+      double dr = (int)(value & 0xff) - rr;
+      double dg = (int)((value >> 8) & 0xff) - gg;
+      double db = (int)((value >> 16) & 0xff) - bb;
+      double distance = 0.3 * dr * dr + 0.59 * dg * dg + 0.11 * db * db;
+
+      if (distance < best_distance)
+        {
+          best_color = color;
+          best_distance = distance;
+          if (distance < FEPS) break;
+        }
+    }
+
+  return best_color;
 }
 
 void gr_hsvtorgb(double h, double s, double v, double *r, double *g, double *b)
