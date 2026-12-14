@@ -206,6 +206,7 @@ typedef struct ws_state_list_t
   unsigned char *patterns;
   int pattern_counter, use_symbols;
   double dashes[10];
+  int use_even_dimensions;
 } ws_state_list;
 
 static ws_state_list *p;
@@ -2678,6 +2679,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
         }
 #endif
 
+      p->use_even_dimensions = gks_getenv("GKS_USE_EVEN_DIMENSIONS") != NULL;
       p->transparency = 1.0;
       p->linewidth = p->nominal_size;
 
@@ -2900,14 +2902,18 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
 
           if (p->wtype != 143 || p->mem_resizable)
             {
-              p->width = p->viewport[1] * p->w / p->mw;
-              p->height = p->viewport[3] * p->h / p->mh;
-              /* We ensure that the height and width are divisible by 2 to
-                 avoid problems in ffmpeg when converting a PNG image sequence
-                 into a video file
-               */
-              p->width -= p->width % 2;
-              p->height -= p->height % 2;
+              p->width = nint(p->viewport[1] * p->w / p->mw);
+              p->height = nint(p->viewport[3] * p->h / p->mh);
+              if (p->use_even_dimensions)
+                {
+                  /* We ensure that the height and width are divisible by 2
+                     to avoid problems in ffmpeg when converting a PNG image
+                     sequence into a video file with libx264
+                     see https://ffmpeg-cookbook.com/en/articles/fix-height-not-divisible-by-2/
+                   */
+                  p->width -= p->width % 2;
+                  p->height -= p->height % 2;
+                }
               p->nominal_size = min(p->width, p->height) / 500.0;
               if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
             }
