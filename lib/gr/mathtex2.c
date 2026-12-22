@@ -980,6 +980,11 @@ static int math_font = GR_DEFAULT_MATH_FONT;
 static double transformation[6];
 static double window[4];
 
+static int get_font_for_variant(FontVariant variant)
+{
+  return variant == FV_SF ? GR_FONT_DEJAVUSANS : math_font;
+}
+
 const char *input;
 extern const char *cursor;
 extern enum State state;
@@ -1079,8 +1084,8 @@ static double get_em_width(BoxModelState bm_state)
 {
   double advance;
   double bearing;
-  if (gks_ft_get_metrics(math_font, bm_state.fontsize * 1.16, 'm', bm_state.dpi, NULL, NULL, NULL, &advance, &bearing,
-                         NULL, NULL, NULL, NULL))
+  if (gks_ft_get_metrics(get_font_for_variant(bm_state.font), bm_state.fontsize * 1.16, 'm', bm_state.dpi, NULL, NULL,
+                         NULL, &advance, &bearing, NULL, NULL, NULL, NULL))
     {
       return advance - bearing;
     }
@@ -1132,7 +1137,7 @@ static size_t make_char(unsigned int codepoint)
   bm_node.size = 0;
   bm_node.u.character.state = *get_current_state();
   if (gks_ft_get_metrics(
-          math_font, bm_node.u.character.state.fontsize * size_factor,
+          get_font_for_variant(bm_node.u.character.state.font), bm_node.u.character.state.fontsize * size_factor,
           get_codepoint_for_character_variant(bm_node.u.character.codepoint, bm_node.u.character.state.font),
           bm_node.u.character.state.dpi, &width, &height, &depth, &advance, &bearing, NULL, NULL, NULL, NULL))
     {
@@ -1190,7 +1195,7 @@ static size_t make_accent(unsigned int c, double bearing_factor)
   bm_node.size = 0;
   bm_node.u.character.state = *get_current_state();
   if (gks_ft_get_metrics(
-          math_font, bm_node.u.character.state.fontsize * 1.16,
+          get_font_for_variant(bm_node.u.character.state.font), bm_node.u.character.state.fontsize * 1.16,
           get_codepoint_for_character_variant(bm_node.u.character.codepoint, bm_node.u.character.state.font),
           bm_node.u.character.state.dpi, NULL, NULL, NULL, NULL, &bearing, &xmin, &xmax, &ymin, &ymax))
     {
@@ -1661,9 +1666,11 @@ static void kern_hlist(size_t hlist_index)
               if (next && next->type == BT_CHAR && child->u.character.state.font == next->u.character.state.font &&
                   child->u.character.state.fontsize == next->u.character.state.fontsize)
                 {
-                  kerning = gks_ft_get_kerning(child->u.character.state.font, child->u.character.state.fontsize,
-                                               child->u.character.state.dpi, child->u.character.codepoint,
-                                               next->u.character.codepoint);
+                  int font = get_font_for_variant(child->u.character.state.font);
+                  kerning = gks_ft_get_kerning(
+                      font, child->u.character.state.fontsize * 1.16, child->u.character.state.dpi,
+                      get_codepoint_for_character_variant(child->u.character.codepoint, child->u.character.state.font),
+                      get_codepoint_for_character_variant(next->u.character.codepoint, next->u.character.state.font));
                   kerning += gr_get_kerning_offset(child->u.character.codepoint, next->u.character.codepoint) *
                              child->u.character.state.fontsize;
                 }
@@ -2612,8 +2619,8 @@ static size_t convert_genfrac_to_box_model(ParserNode *node)
   append_to_vlist(vlist_index, centered_denominator_node_index);
   pack_vlist(vlist_index, 0, 1, INFINITY);
 
-  gks_ft_get_metrics(math_font, state->fontsize * 1.16, '=', state->dpi, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                     &ymin, &ymax);
+  gks_ft_get_metrics(get_font_for_variant(state->font), state->fontsize * 1.16, '=', state->dpi, NULL, NULL, NULL, NULL,
+                     NULL, NULL, NULL, &ymin, &ymax);
 
   shift = centered_denominator_node->u.hlist.height + default_thickness * 4 + rule_thickness / 2 - (ymax + ymin) / 2;
 
@@ -3219,8 +3226,7 @@ static void render_character(BoxModelNode *node, double x, double y)
       size_factor *= 1.25;
     }
   gks_set_text_height(node->u.character.state.fontsize * size_factor);
-  gr_inqmathfont(&math_font);
-  gks_set_text_fontprec(math_font, 3);
+  gks_set_text_fontprec(get_font_for_variant(node->u.character.state.font), 3);
   gks_set_text_align(GKS_K_TEXT_HALIGN_LEFT, GKS_K_TEXT_VALIGN_BASE);
   if (node->u.character.bearing < 0)
     {
@@ -3603,6 +3609,7 @@ static void get_results(size_t bm_node_index, double *width, double *height, dou
 static void mathtex_to_box_model(const char *mathtex, double *width, double *height, double *depth)
 {
   BoxModelNode *result_node;
+  gr_inqmathfont(&math_font);
   state = OUTSIDE_SYMBOL;
   symbol_start = NULL;
   ignore_whitespace = 0;
@@ -3714,13 +3721,11 @@ static unsigned int get_codepoint_for_character_variant(unsigned int codepoint, 
     {
       variant = FV_IT;
     }
-  /* sans serif font is not supported */
-  if (variant == FV_SF)
-    {
-      variant = FV_RM;
-    }
   switch (variant)
     {
+    case FV_SF:
+      /* DejaVu Sans uses the original Unicode codepoints. */
+      return codepoint;
     case FV_RM:
       if (codepoint == 981)
         {
