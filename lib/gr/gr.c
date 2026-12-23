@@ -12485,7 +12485,7 @@ void gr_endgraphics(void)
 static void latex2image(const char *string, int pointSize, double *rgb, int *width, int *height, int **data)
 {
   static char *temp = NULL;
-  int color;
+  unsigned int color;
   char s[FILENAME_MAX], path[FILENAME_MAX], cache[33];
   char *null, cmd[2 * FILENAME_MAX + 200];
   static char *preamble = NULL;
@@ -12494,9 +12494,12 @@ static void latex2image(const char *string, int pointSize, double *rgb, int *wid
   int math, ret;
 #ifdef _WIN32
   wchar_t w_path[MAX_PATH];
+#else
+  static char template[] = "/tmp/gr-temp-XXXXXX";
 #endif
 
-  color = ((int)(rgb[0] * 255)) + ((int)(rgb[1] * 255) << 8) + ((int)(rgb[2] * 255) << 16) + (255 << 24);
+  color = ((unsigned int)(rgb[0] * 255)) | ((unsigned int)(rgb[1] * 255) << 8) | ((unsigned int)(rgb[2] * 255) << 16) |
+          (255u << 24);
   snprintf(s, FILENAME_MAX, "%d%x%s", pointSize, color, string);
   md5(s, cache, FILENAME_MAX);
   if (temp == NULL)
@@ -12504,7 +12507,7 @@ static void latex2image(const char *string, int pointSize, double *rgb, int *wid
 #ifdef _WIN32
       temp = (char *)gks_getenv("TEMP");
 #else
-      temp = mkdtemp("gr-temp");
+      temp = mkdtemp(template);
 #endif
       if (temp == NULL) temp = TMPDIR;
     }
