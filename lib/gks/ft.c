@@ -101,17 +101,15 @@ static FT_Face font_face_cache_pfb[] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL
                                         NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                                         NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
 
-static FT_Face font_face_cache_ttf[] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                                        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                                        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+static FT_Face font_face_cache_ttf[sizeof(gks_font_list_ttf) / sizeof(gks_font_list_ttf[0])] = {NULL};
 
 static FT_Face font_face_cache_user_defined[MAX_NUM_USER_FONTS] = {0};
 
 /* TODO: Add fallback fonts for non-Latin languages */
-static const char *fallback_font_list[] = {NULL};
-static int fallback_font_reference_list[] = {232};
+static const char *fallback_font_list[] = {NULL, NULL};
+static int fallback_font_reference_list[] = {232, 233}; /* CMUSerif-Math, DejaVuSans */
 
-static FT_Face fallback_font_faces[] = {NULL};
+static FT_Face fallback_font_faces[] = {NULL, NULL};
 static const unsigned int NUM_FALLBACK_FACES = sizeof(fallback_font_faces) / sizeof(fallback_font_faces[0]);
 
 static int isSymbolFont = 0;
@@ -137,7 +135,8 @@ static double *xpoint = NULL, *ypoint = NULL;
 static int num_opcodes = 0;
 static int *opcodes = NULL;
 
-static long pen_x = 0;
+static double pen_x = 0;
+static double glyph_scale = 1; /* scales glyphs of fallback fonts to the units of the current font */
 
 #if defined(_WIN32)
 typedef wchar_t ft_path_char_t;
@@ -1475,8 +1474,8 @@ static void load_glyph(FT_Face face, FT_UInt code)
 static void add_point(long x, long y)
 {
   if (npoints >= maxpoints) reallocate(npoints);
-  xpoint[npoints] = (double)(x + pen_x);
-  ypoint[npoints] = (double)y;
+  xpoint[npoints] = x * glyph_scale + pen_x;
+  ypoint[npoints] = y * glyph_scale;
   npoints += 1;
 }
 
@@ -1535,7 +1534,7 @@ static void get_outline(FT_Face face, FT_UInt charcode, FT_Bool first, FT_Bool l
   outline = slot->outline;
   metrics = slot->metrics;
 
-  if (first) pen_x -= metrics.horiBearingX;
+  if (first) pen_x -= metrics.horiBearingX * glyph_scale;
 
   error = FT_Outline_Decompose(&outline, &callbacks, NULL);
   if (error) gks_perror("could not extract the outline");
@@ -1550,11 +1549,11 @@ static void get_outline(FT_Face face, FT_UInt charcode, FT_Bool first, FT_Bool l
     {
       /* Use bearingX + width for the last character so that right-aligned texts are aligned to the bounding box of the
        * last glyph. If the last character is a space use the horiAdvance instead as the width is 0. */
-      pen_x += metrics.horiBearingX + metrics.width;
+      pen_x += (metrics.horiBearingX + metrics.width) * glyph_scale;
     }
   else
     {
-      pen_x += metrics.horiAdvance;
+      pen_x += metrics.horiAdvance * glyph_scale;
     }
 }
 
@@ -1606,6 +1605,32 @@ static double get_capheight(FT_Face face)
   return capheight;
 }
 
+/* load a glyph from the given face or, if it is missing there, from the first fallback face containing it;
+ * returns the face the glyph was loaded from and sets `glyph_scale` accordingly */
+static FT_Face load_glyph_with_fallback(FT_Face face, FT_UInt code)
+{
+  unsigned int i;
+
+  glyph_scale = 1;
+  if (!FT_Get_Char_Index(face, code))
+    {
+      for (i = 0; i < NUM_FALLBACK_FACES; i++)
+        {
+          FT_Face fallback_face = fallback_font_faces[i];
+          if (fallback_face && FT_Get_Char_Index(fallback_face, code))
+            {
+              /* match the cap heights; must be done first, since `get_capheight` can overwrite the glyph slot */
+              glyph_scale = get_capheight(face) / get_capheight(fallback_face);
+              face = fallback_face;
+              break;
+            }
+        }
+    }
+  load_glyph(face, code);
+
+  return face;
+}
+
 static void process_glyphs(FT_Face face, double x, double y, char *text, double phi, gks_state_list_t *gkss,
                            void (*gdp)(int, double *, double *, int, int, int *), double *bBoxX, double *bBoxY)
 {
@@ -1614,6 +1639,7 @@ static void process_glyphs(FT_Face face, double x, double y, char *text, double 
   unsigned int i, j;
   double xj, yj, cos_f, sin_f, shear_x, shear_y;
   double chh, height, theta;
+  FT_Face glyph_face;
   int alh;
 
   if (!init) gks_ft_init();
@@ -1640,12 +1666,12 @@ static void process_glyphs(FT_Face face, double x, double y, char *text, double 
 
   for (i = 0; i < length; i++)
     {
-      load_glyph(face, unicode_string[i]);
+      glyph_face = load_glyph_with_fallback(face, unicode_string[i]);
 
       if (i > 0 && FT_HAS_KERNING(face) && !FT_IS_FIXED_WIDTH(face))
         pen_x += get_kerning(face, unicode_string[i - 1], unicode_string[i]);
 
-      get_outline(face, unicode_string[i], i == 0, i == length - 1);
+      get_outline(glyph_face, unicode_string[i], i == 0, i == length - 1);
 
       if (npoints > 0 && bBoxX == NULL && bBoxY == NULL)
         {
@@ -1775,6 +1801,7 @@ static void process_glyphs3d(FT_Face face, double x, double y, double z, char *t
   unsigned int i, j;
   double xj, yj, zj, cos_f, sin_f, shear_x, shear_y;
   double chh, height, theta;
+  FT_Face glyph_face;
 
   if (!init) gks_ft_init();
 
@@ -1792,12 +1819,12 @@ static void process_glyphs3d(FT_Face face, double x, double y, double z, char *t
 
   for (i = 0; i < length; i++)
     {
-      load_glyph(face, unicode_string[i]);
+      glyph_face = load_glyph_with_fallback(face, unicode_string[i]);
 
       if (i > 0 && FT_HAS_KERNING(face) && !FT_IS_FIXED_WIDTH(face))
         pen_x += get_kerning(face, unicode_string[i - 1], unicode_string[i]);
 
-      get_outline(face, unicode_string[i], i == 0, i == length - 1);
+      get_outline(glyph_face, unicode_string[i], i == 0, i == length - 1);
 
       if (npoints > 0 && bBoxX == NULL && bBoxY == NULL)
         {
