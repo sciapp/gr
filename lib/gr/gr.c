@@ -4696,6 +4696,10 @@ static void start_pline3d(double x, double y, double z)
  * To include a Greek letter you must specify the corresponding keyword after a
  * backslash ('\') character. The text translator produces uppercase or
  * lowercase Greek letters depending on the case of the keyword.
+ *
+ * To include a literal backslash, write two backslashes. A backslash that does
+ * not start a known command is drawn as it is.
+ *
 
  * \verbatim embed:rst:leading-asterisk
  *
