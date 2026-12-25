@@ -355,6 +355,9 @@ static text_node_t *text, *head;
 
 static int scientific_format = SCIENTIFIC_FORMAT_OPTION_E;
 
+#define DEFAULT_WORKSTATION_ID 1
+#define PRINT_WORKSTATION_ID 6
+
 #define DEFAULT_FIRST_COLOR 8
 #define DEFAULT_LAST_COLOR 79
 
@@ -1507,7 +1510,7 @@ static void resetgks(void)
 
 static void initgks(void)
 {
-  int state, errfil = 0, wkid = 1, errind, conid, wtype, color;
+  int state, errfil = 0, wkid = DEFAULT_WORKSTATION_ID, errind, conid, wtype, color;
   double r, g, b;
 
   gks_inq_operating_state(&state);
@@ -1607,7 +1610,7 @@ void gr_inqdspsize(double *mwidth, double *mheight, int *width, int *height)
   if (!flag_printing)
     gks_inq_open_ws(n, &errind, &ol, &wkid);
   else
-    wkid = 6;
+    wkid = PRINT_WORKSTATION_ID;
 
   gks_inq_ws_conntype(wkid, &errind, &conid, &wtype);
   gks_inq_max_ds_size(wtype, &errind, &dcunit, mwidth, mheight, width, height);
@@ -4116,7 +4119,8 @@ static void wsviewport(int workstation_id, rect_t *rect)
 {
   int wkid = workstation_id;
 
-  if (!flag_printing || wkid == 6) gks_set_ws_viewport(wkid, rect->xmin, rect->xmax, rect->ymin, rect->ymax);
+  if (!flag_printing || wkid == PRINT_WORKSTATION_ID)
+    gks_set_ws_viewport(wkid, rect->xmin, rect->xmax, rect->ymin, rect->ymax);
 }
 
 /*!
@@ -4217,7 +4221,7 @@ void gr_closeseg(void)
 
 void gr_samplelocator(double *x, double *y, int *state)
 {
-  int wkid = 1, errind;
+  int wkid = DEFAULT_WORKSTATION_ID, errind;
 
   check_autoinit;
 
@@ -11006,7 +11010,7 @@ void gr_colorbar(void)
 
 void gr_inqcolor(int color, int *rgb)
 {
-  int wkid = 1, errind;
+  int wkid = DEFAULT_WORKSTATION_ID, errind;
   double r, g, b;
 
   check_autoinit;
@@ -11424,7 +11428,7 @@ bmp, eps, jpeg, mov, mp4, webm, ogg, pdf, pgf, png, ps, svg, tiff, wmf or ppm\n"
  */
 void gr_beginprint(const char *pathname)
 {
-  int wkid = 6, wstype = 62;
+  int wkid = PRINT_WORKSTATION_ID, wstype = 62;
   char *type;
 
   check_autoinit;
@@ -11522,7 +11526,7 @@ void gr_beginprint(const char *pathname)
  */
 void gr_beginprintext(const char *pathname, const char *mode, const char *format, const char *orientation)
 {
-  int wkid = 6, wstype = 62;
+  int wkid = PRINT_WORKSTATION_ID, wstype = 62;
   char *type;
   double width = 0.210, height = 0.297;
   format_t *p = formats;
@@ -11593,7 +11597,7 @@ void gr_beginprintext(const char *pathname, const char *mode, const char *format
 
 void gr_endprint(void)
 {
-  int wkid = 6;
+  int wkid = PRINT_WORKSTATION_ID;
 
   if (flag_printing)
     {
@@ -12641,7 +12645,7 @@ static int *rotr90(int m, int n, int *mat)
 
 static void mathtex(double x, double y, const char *string, int inquire, double *tbx, double *tby)
 {
-  int wkid = 1, errind, conid, wtype, dcunit;
+  int wkid = DEFAULT_WORKSTATION_ID, errind, conid, wtype, dcunit;
   int pointSize, pixels, color;
   double chh, rgb[3], ux, uy;
   int width, height, *data = NULL, w, h, *trans = NULL;
@@ -17485,4 +17489,31 @@ char *gr_getmetadata(const char *path)
 char *gr_getmetadatafromstream(FILE *fp)
 {
   return gks_get_metadata_from_stream(fp);
+}
+
+/*!
+ * Inquire the output that was written to memory using the path "!mem" or "!mem.<type>".
+ *
+ * \param[out] data the most recent page (or the PDF document, which is written when the workstation is closed), or NULL
+ *             if there is no memory output
+ * \param[out] size the size of the data in bytes
+ *
+ * Memory output is available for PDF, SVG and PNG (Cairo), either with gr_beginprint or gr_openws. Only one workstation
+ * at a time can write to memory. The data is owned by GKS and must not be freed by the caller. It remains valid until
+ * another page is written, the memory is released by gr_freewsmemory, another workstation is opened with memory output,
+ * or GKS is closed.
+ */
+void gr_inqwsmemory(const unsigned char **data, size_t *size)
+{
+  int errind;
+
+  gks_inq_ws_memory(&errind, data, size);
+}
+
+/*!
+ * Release the memory output.
+ */
+void gr_freewsmemory(void)
+{
+  gks_free_ws_memory();
 }

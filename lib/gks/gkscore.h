@@ -254,6 +254,13 @@ typedef struct
   int status;
 } gks_locator_t;
 
+typedef struct gks_memory
+{
+  unsigned char *data;
+  size_t size, capacity;
+  void (*write)(struct gks_memory *memory, const void *buf, size_t count);
+} gks_memory_t;
+
 int gks_open_font(void);
 void gks_lookup_font(int fd, int version, int font, int chr, stroke_data_t *buffer);
 void gks_close_font(int fd);
@@ -417,6 +424,11 @@ int gks_open_file(const char *path, const char *mode);
 int gks_read_file(int fd, void *buf, int count);
 int gks_write_file(int fd, void *buf, int count);
 int gks_close_file(int fd);
+
+int gks_is_memory_path(const char *path);
+char *gks_open_memory(void);
+gks_memory_t *gks_get_memory(void);
+void gks_free_memory(void);
 
 int gks_ft_init(void);
 int *gks_ft_render(int *x, int *y, int *width, int *height, gks_state_list_t *gkss, const char *text, int length);

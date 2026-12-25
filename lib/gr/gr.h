@@ -577,6 +577,8 @@ DLLEXPORT void gr_inqcolorlimits(double *, double *);
 DLLEXPORT void gr_setmetadata(const char *);
 DLLEXPORT char *gr_getmetadata(const char *);
 DLLEXPORT char *gr_getmetadatafromstream(FILE *fp);
+DLLEXPORT void gr_inqwsmemory(const unsigned char **data, size_t *size);
+DLLEXPORT void gr_freewsmemory(void);
 
 #ifdef __cplusplus
 }

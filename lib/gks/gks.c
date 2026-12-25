@@ -42,6 +42,8 @@ static double f_arr_1[6], f_arr_2[6];
 static char c_arr[1];
 static int id = 0;
 
+static int memory_wkid = 0; /* open workstation that writes to memory */
+
 static gks_list_t *open_ws = NULL, *active_ws = NULL, *av_ws_types = NULL;
 
 static ws_descr_t ws_types[] = {
@@ -654,6 +656,8 @@ void gks_close_gks(void)
           fontfile = 0;
         }
 
+      gks_free_memory();
+
       gks_list_free(av_ws_types);
       gks_free((void *)s);
       s = NULL;
@@ -690,6 +694,13 @@ static int open_file(char *name, int wtype)
   return fd < 0 ? 1 : fd;
 }
 
+static int have_memory_output(int wtype)
+{
+  return wtype == 101 || wtype == 102 || /* pdf */
+         wtype == 140 ||                 /* png (cairo) */
+         wtype == 382;                   /* svg */
+}
+
 void gks_open_ws(int wkid, char *path, int wtype)
 {
   ws_list_t *ws;
@@ -709,7 +720,21 @@ void gks_open_ws(int wkid, char *path, int wtype)
 
               if (gks_list_find(open_ws, wkid) == NULL)
                 {
-                  if (wtype != 5 || s->wiss == 0)
+                  if (gks_is_memory_path(path) && !have_memory_output(wtype))
+                    {
+                      gks_perror("workstation type %d does not support memory output", wtype);
+
+                      /* Open failed */
+                      gks_report_error(OPEN_WS, 901);
+                    }
+                  else if (gks_is_memory_path(path) && memory_wkid != 0)
+                    {
+                      gks_perror("memory output is already used by workstation %d", memory_wkid);
+
+                      /* Open failed */
+                      gks_report_error(OPEN_WS, 901);
+                    }
+                  else if (wtype != 5 || s->wiss == 0)
                     {
                       ws = (ws_list_t *)gks_malloc(sizeof(ws_list_t));
 
@@ -725,6 +750,11 @@ void gks_open_ws(int wkid, char *path, int wtype)
                             }
                           else
                             ws->path = NULL;
+                        }
+                      else if (gks_is_memory_path(path))
+                        {
+                          ws->path = gks_open_memory();
+                          memory_wkid = wkid;
                         }
                       else
                         ws->path = gks_strdup(path);
@@ -743,7 +773,7 @@ void gks_open_ws(int wkid, char *path, int wtype)
                         }
                       if (ws->path)
                         {
-                          if (*ws->path != '!')
+                          if (*ws->path != '!' || wkid == memory_wkid)
                             {
                               if (wtype == 2 || wtype == 3 || wtype == 5 || /* mf and wiss */
                                   (wtype >= 61 && wtype <= 64) ||           /* ps */
@@ -818,7 +848,7 @@ void gks_open_ws(int wkid, char *path, int wtype)
                         {
                           if (ws->conid && ws->conid != 1)
                             if (ws->path)
-                              if (*ws->path != '!')
+                              if (*ws->path != '!' || wkid == memory_wkid)
                                 {
                                   if (s->debug)
                                     fprintf(stdout, "[DEBUG:GKS] close file '%s' (fd=%d)\n", ws->path, ws->conid);
@@ -833,6 +863,8 @@ void gks_open_ws(int wkid, char *path, int wtype)
                           open_ws = gks_list_del(open_ws, wkid);
 
                           if (open_ws == NULL) state = GKS_K_GKOP;
+
+                          if (wkid == memory_wkid) memory_wkid = 0;
 
                           /* Open failed */
                           gks_report_error(OPEN_WS, 901);
@@ -884,12 +916,14 @@ void gks_close_ws(int wkid)
 
                   if (ws->conid && ws->conid != 1)
                     if (ws->path)
-                      if (*ws->path != '!')
+                      if (*ws->path != '!' || wkid == memory_wkid)
                         {
                           if (s->debug) fprintf(stdout, "[DEBUG:GKS] close file '%s' (fd=%d)\n", ws->path, ws->conid);
 
                           gks_close_file(ws->conid);
                         }
+
+                  if (wkid == memory_wkid) memory_wkid = 0;
 
                   if (ws->path) free(ws->path);
 
@@ -3225,6 +3259,34 @@ void gks_inq_vp_size(int wkid, int *errind, int *width, int *height, double *dev
     }
   else
     *errind = GKS_K_ERROR;
+}
+
+/*!
+ * Inquire the output of the workstation that was opened with the path "!mem" or "!mem.<type>".
+ *
+ * \param[out] errind Error indicator, GKS_K_ERROR if there is no memory output
+ * \param[out] data Most recent page (or the PDF document, which is written when the workstation is closed)
+ * \param[out] size Size of the data in bytes
+ *
+ * Only one workstation at a time can write to memory. The data is owned by GKS and remains available after closing the
+ * workstation. It is valid until another page is written, the memory is released by `gks_free_ws_memory`, another
+ * workstation is opened with memory output, or GKS is closed.
+ */
+void gks_inq_ws_memory(int *errind, const unsigned char **data, size_t *size)
+{
+  gks_memory_t *memory = gks_get_memory();
+
+  *errind = memory->size > 0 ? GKS_K_NO_ERROR : GKS_K_ERROR;
+  *data = memory->size > 0 ? memory->data : NULL;
+  *size = memory->size;
+}
+
+/*!
+ * Release the memory output. The workstation may still be open.
+ */
+void gks_free_ws_memory(void)
+{
+  gks_free_memory();
 }
 
 void gks_sample_locator(int wkid, int *errind, double *x, double *y, int *buttons)
