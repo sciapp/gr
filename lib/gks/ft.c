@@ -211,6 +211,7 @@ static FT_Error set_glyph(FT_Face face, FT_UInt codepoint, FT_UInt *previous, FT
                           FT_Matrix *rotation, FT_Vector *bearing, FT_Int halign, FT_GlyphSlot *glyph_slot_ptr);
 static void gks_ft_init_fallback_faces(void);
 static void utf_to_unicode(FT_Bytes str, FT_UInt *unicode_string, FT_UInt *length);
+static int is_combining_mark(FT_UInt c);
 static FT_Long ft_min(FT_Long a, FT_Long b);
 static FT_Long ft_max(FT_Long a, FT_Long b);
 
@@ -567,8 +568,11 @@ static FT_Error set_glyph(FT_Face face, FT_UInt codepoint, FT_UInt *previous, FT
   else
     {
       if (bearing->x != 0) FT_Vector_Transform(bearing, rotation);
-      pen->x += gks_ft_bearing_x_direction * bearing->x;
-      pen->y -= bearing->y;
+      if (!is_combining_mark(codepoint)) /* the bearing of a mark is its position relative to the base character */
+        {
+          pen->x += gks_ft_bearing_x_direction * bearing->x;
+          pen->y -= bearing->y;
+        }
       bearing->x = 64 * face->glyph->bitmap_left;
       bearing->y = 64 * face->glyph->bitmap_top;
     }
@@ -653,6 +657,418 @@ static void utf_to_unicode(FT_Bytes str, FT_UInt *unicode_string, FT_UInt *lengt
   unicode_string[num_glyphs] = '\0';
 
   *length = num_glyphs;
+}
+
+/*
+ * Right-to-left text
+ *
+ * Arabic letters are joined by replacing them with their Unicode presentation forms, and the characters are brought
+ * into visual order using the implicit rules of the Unicode Bidirectional Algorithm (UAX #9). Explicit embeddings and
+ * isolates and OpenType features (GSUB / GPOS) are not supported.
+ */
+
+typedef enum
+{
+  BIDI_L,
+  BIDI_R,
+  BIDI_AL,
+  BIDI_EN,
+  BIDI_AN,
+  BIDI_ES,
+  BIDI_ET,
+  BIDI_CS,
+  BIDI_NSM,
+  BIDI_WS,
+  BIDI_ON
+} bidi_class_t;
+
+/* Letters and their presentation forms, which are stored in the order isolated, final, initial, medial. Letters with
+ * two forms only join to the preceding letter, letters with one form do not join at all. */
+static const struct
+{
+  unsigned short letter, isolated_form;
+  unsigned char num_forms;
+} arabic_letters[] = {
+    {0x0621, 0xfe80, 1}, {0x0622, 0xfe81, 2}, {0x0623, 0xfe83, 2}, {0x0624, 0xfe85, 2}, {0x0625, 0xfe87, 2},
+    {0x0626, 0xfe89, 4}, {0x0627, 0xfe8d, 2}, {0x0628, 0xfe8f, 4}, {0x0629, 0xfe93, 2}, {0x062a, 0xfe95, 4},
+    {0x062b, 0xfe99, 4}, {0x062c, 0xfe9d, 4}, {0x062d, 0xfea1, 4}, {0x062e, 0xfea5, 4}, {0x062f, 0xfea9, 2},
+    {0x0630, 0xfeab, 2}, {0x0631, 0xfead, 2}, {0x0632, 0xfeaf, 2}, {0x0633, 0xfeb1, 4}, {0x0634, 0xfeb5, 4},
+    {0x0635, 0xfeb9, 4}, {0x0636, 0xfebd, 4}, {0x0637, 0xfec1, 4}, {0x0638, 0xfec5, 4}, {0x0639, 0xfec9, 4},
+    {0x063a, 0xfecd, 4}, {0x0641, 0xfed1, 4}, {0x0642, 0xfed5, 4}, {0x0643, 0xfed9, 4}, {0x0644, 0xfedd, 4},
+    {0x0645, 0xfee1, 4}, {0x0646, 0xfee5, 4}, {0x0647, 0xfee9, 4}, {0x0648, 0xfeed, 2}, {0x0649, 0xfeef, 2},
+    {0x064a, 0xfef1, 4}, {0x0671, 0xfb50, 2}, {0x0677, 0xfbdd, 1}, {0x0679, 0xfb66, 4}, {0x067a, 0xfb5e, 4},
+    {0x067b, 0xfb52, 4}, {0x067e, 0xfb56, 4}, {0x067f, 0xfb62, 4}, {0x0680, 0xfb5a, 4}, {0x0683, 0xfb76, 4},
+    {0x0684, 0xfb72, 4}, {0x0686, 0xfb7a, 4}, {0x0687, 0xfb7e, 4}, {0x0688, 0xfb88, 2}, {0x068c, 0xfb84, 2},
+    {0x068d, 0xfb82, 2}, {0x068e, 0xfb86, 2}, {0x0691, 0xfb8c, 2}, {0x0698, 0xfb8a, 2}, {0x06a4, 0xfb6a, 4},
+    {0x06a6, 0xfb6e, 4}, {0x06a9, 0xfb8e, 4}, {0x06ad, 0xfbd3, 4}, {0x06af, 0xfb92, 4}, {0x06b1, 0xfb9a, 4},
+    {0x06b3, 0xfb96, 4}, {0x06ba, 0xfb9e, 2}, {0x06bb, 0xfba0, 4}, {0x06be, 0xfbaa, 4}, {0x06c0, 0xfba4, 2},
+    {0x06c1, 0xfba6, 4}, {0x06c5, 0xfbe0, 2}, {0x06c6, 0xfbd9, 2}, {0x06c7, 0xfbd7, 2}, {0x06c8, 0xfbdb, 2},
+    {0x06c9, 0xfbe2, 2}, {0x06cb, 0xfbde, 2}, {0x06cc, 0xfbfc, 4}, {0x06d0, 0xfbe4, 4}, {0x06d2, 0xfbae, 2},
+    {0x06d3, 0xfbb0, 2}};
+
+static int in_ranges(FT_UInt c, const FT_UInt (*ranges)[2], size_t n)
+{
+  size_t i;
+
+  for (i = 0; i < n; i++)
+    {
+      if (c >= ranges[i][0] && c <= ranges[i][1]) return 1;
+    }
+  return 0;
+}
+
+static int is_combining_mark(FT_UInt c)
+{
+  static const FT_UInt ranges[][2] = {
+      {0x0300, 0x036f}, {0x0591, 0x05bd}, {0x05bf, 0x05bf}, {0x05c1, 0x05c2}, {0x05c4, 0x05c5}, {0x05c7, 0x05c7},
+      {0x0610, 0x061a}, {0x064b, 0x065f}, {0x0670, 0x0670}, {0x06d6, 0x06dc}, {0x06df, 0x06e4}, {0x06e7, 0x06e8},
+      {0x06ea, 0x06ed}, {0x0711, 0x0711}, {0x0730, 0x074a}, {0x07a6, 0x07b0}, {0x08d3, 0x08e1}, {0x08e3, 0x08ff},
+      {0x20d0, 0x20f0}, {0xfb1e, 0xfb1e}, {0xfe00, 0xfe0f}, {0xfe20, 0xfe2f}};
+
+  return in_ranges(c, ranges, sizeof(ranges) / sizeof(ranges[0]));
+}
+
+static int is_rtl_char(FT_UInt c)
+{
+  static const FT_UInt ranges[][2] = {{0x0590, 0x08ff}, {0x200f, 0x200f},   {0xfb1d, 0xfdff},
+                                      {0xfe70, 0xfefc}, {0x10800, 0x10fff}, {0x1e800, 0x1efff}};
+
+  return in_ranges(c, ranges, sizeof(ranges) / sizeof(ranges[0]));
+}
+
+/* invisible characters that only control joining and direction */
+static int is_format_control(FT_UInt c)
+{
+  return c == 0x061c || (c >= 0x200c && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069);
+}
+
+static bidi_class_t bidi_class(FT_UInt c)
+{
+  static const FT_UInt arabic_numbers[][2] = {
+      {0x0600, 0x0605}, {0x0660, 0x0669}, {0x066b, 0x066c}, {0x06dd, 0x06dd}, {0x08e2, 0x08e2}};
+  static const FT_UInt arabic_neutrals[][2] = {
+      {0x0606, 0x0607}, {0x060e, 0x060f}, {0x06de, 0x06de}, {0x06e9, 0x06e9}, {0xfd3e, 0xfd3f}};
+  static const FT_UInt european_terminators[][2] = {{0x0023, 0x0025}, {0x00a2, 0x00a5}, {0x00b0, 0x00b1},
+                                                    {0x0609, 0x060a}, {0x066a, 0x066a}, {0x2030, 0x2034},
+                                                    {0x20a0, 0x20cf}, {0x2213, 0x2213}};
+  static const FT_UInt european_numbers[][2] = {{0x0030, 0x0039}, {0x00b2, 0x00b3}, {0x00b9, 0x00b9}, {0x06f0, 0x06f9},
+                                                {0x2070, 0x2070}, {0x2074, 0x2079}, {0x2080, 0x2089}};
+  static const FT_UInt letters[][2] = {{0x0041, 0x005a}, {0x0061, 0x007a}, {0x00aa, 0x00aa},  {0x00b5, 0x00b5},
+                                       {0x00ba, 0x00ba}, {0x00c0, 0x00d6}, {0x00d8, 0x00f6},  {0x00f8, 0x1fff},
+                                       {0x200e, 0x200e}, {0x2071, 0x2071}, {0x207f, 0x207f},  {0x2090, 0x209c},
+                                       {0x2c00, 0x2dff}, {0x3005, 0x3007}, {0x3021, 0x1ffff}, {0x20000, 0x10ffff}};
+
+  if (is_combining_mark(c)) return BIDI_NSM;
+  if (in_ranges(c, european_numbers, sizeof(european_numbers) / sizeof(european_numbers[0]))) return BIDI_EN;
+  if (in_ranges(c, arabic_numbers, sizeof(arabic_numbers) / sizeof(arabic_numbers[0]))) return BIDI_AN;
+  if (in_ranges(c, european_terminators, sizeof(european_terminators) / sizeof(european_terminators[0])))
+    return BIDI_ET;
+  if (in_ranges(c, arabic_neutrals, sizeof(arabic_neutrals) / sizeof(arabic_neutrals[0]))) return BIDI_ON;
+  if (c == '+' || c == '-' || c == 0x207a || c == 0x207b || c == 0x208a || c == 0x208b || c == 0x2212 || c == 0xfb29)
+    return BIDI_ES;
+  if (c == ',' || c == '.' || c == '/' || c == ':' || c == 0x00a0 || c == 0x060c || c == 0x202f || c == 0x2044)
+    return BIDI_CS;
+  if (c == ' ' || (c >= '\t' && c <= '\r') || (c >= 0x2000 && c <= 0x200a) || c == 0x3000) return BIDI_WS;
+  if (is_rtl_char(c))
+    {
+      return (c >= 0x0600 && c <= 0x07bf) || (c >= 0x0860 && c <= 0x08ff) || (c >= 0xfb50 && c <= 0xfefc) ? BIDI_AL
+                                                                                                          : BIDI_R;
+    }
+  return in_ranges(c, letters, sizeof(letters) / sizeof(letters[0])) ? BIDI_L : BIDI_ON;
+}
+
+static int has_glyph(FT_Face face, FT_UInt codepoint)
+{
+  unsigned int i;
+
+  if (FT_Get_Char_Index(face, codepoint)) return 1;
+  for (i = 0; i < NUM_FALLBACK_FACES; i++)
+    {
+      if (fallback_font_faces[i] && FT_Get_Char_Index(fallback_font_faces[i], codepoint)) return 1;
+    }
+  return 0;
+}
+
+static int find_arabic_letter(FT_UInt c)
+{
+  int i;
+
+  for (i = 0; i < (int)(sizeof(arabic_letters) / sizeof(arabic_letters[0])); i++)
+    {
+      if (arabic_letters[i].letter == c) return i;
+    }
+  return -1;
+}
+
+static int joins_next(FT_UInt c)
+{
+  int i = find_arabic_letter(c);
+  return c == 0x0640 || c == 0x200d || (i >= 0 && arabic_letters[i].num_forms == 4);
+}
+
+static int joins_previous(FT_UInt c)
+{
+  int i = find_arabic_letter(c);
+  return c == 0x0640 || c == 0x200d || (i >= 0 && arabic_letters[i].num_forms >= 2);
+}
+
+/* replace Arabic letters (in logical order) with the presentation forms for their context */
+static void join_arabic_letters(FT_Face face, FT_UInt *str, FT_UInt *length)
+{
+  static const FT_UInt lam_alef[][2] = {{0x0622, 0xfef5}, {0x0623, 0xfef7}, {0x0625, 0xfef9}, {0x0627, 0xfefb}};
+  FT_UInt i, j, k, n = 0, form;
+  FT_UInt previous = 0; /* original code of the previous character that is not a combining mark */
+  int letter, join_prev, join_next;
+
+  for (i = 0; i < *length; i++)
+    {
+      FT_UInt c = str[i];
+
+      if (is_combining_mark(c))
+        {
+          str[n++] = c;
+          continue;
+        }
+      letter = find_arabic_letter(c);
+      form = c;
+      if (letter >= 0)
+        {
+          join_prev = arabic_letters[letter].num_forms >= 2 && joins_next(previous);
+          if (c == 0x0644 && i + 1 < *length)
+            {
+              for (k = 0; k < sizeof(lam_alef) / sizeof(lam_alef[0]); k++)
+                {
+                  if (str[i + 1] == lam_alef[k][0] && has_glyph(face, lam_alef[k][1] + join_prev))
+                    {
+                      form = lam_alef[k][1] + join_prev;
+                      c = str[++i];
+                      break;
+                    }
+                }
+            }
+          if (form == c)
+            {
+              for (j = i + 1; j < *length && is_combining_mark(str[j]); j++);
+              join_next = arabic_letters[letter].num_forms == 4 && j < *length && joins_previous(str[j]);
+              form = arabic_letters[letter].isolated_form + (join_next ? 2 : 0) + (join_prev ? 1 : 0);
+              if (!has_glyph(face, form)) form = c;
+            }
+        }
+      previous = c;
+      str[n++] = form;
+    }
+  str[n] = 0;
+  *length = n;
+}
+
+static FT_UInt mirrored_char(FT_UInt c)
+{
+  static const FT_UInt pairs[][2] = {{'(', ')'},       {'<', '>'},       {'[', ']'},       {'{', '}'},
+                                     {0x00ab, 0x00bb}, {0x2039, 0x203a}, {0x2264, 0x2265}, {0x27e8, 0x27e9}};
+  size_t i;
+
+  for (i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++)
+    {
+      if (c == pairs[i][0]) return pairs[i][1];
+      if (c == pairs[i][1]) return pairs[i][0];
+    }
+  return c;
+}
+
+/* N0: both brackets of a pair get the same direction, depending on the text inside and before them */
+static void resolve_brackets(const FT_UInt *str, bidi_class_t *cls, int n, bidi_class_t base)
+{
+  int *stack = (int *)gks_malloc(n * sizeof(int));   /* positions of open brackets */
+  int *closing = (int *)gks_malloc(n * sizeof(int)); /* position of the matching closing bracket or -1 */
+  bidi_class_t direction, dir;
+  int i, k, m, depth = 0, found_base, found_other;
+
+  for (i = 0; i < n; i++)
+    {
+      closing[i] = -1;
+      if (cls[i] != BIDI_ON) continue;
+      if (str[i] == '(' || str[i] == '[' || str[i] == '{' || str[i] == 0x27e8)
+        {
+          stack[depth++] = i;
+        }
+      else if (str[i] == ')' || str[i] == ']' || str[i] == '}' || str[i] == 0x27e9)
+        {
+          for (k = depth - 1; k >= 0 && mirrored_char(str[stack[k]]) != str[i]; k--);
+          if (k >= 0)
+            {
+              closing[stack[k]] = i;
+              depth = k;
+            }
+        }
+    }
+
+  for (i = 0; i < n; i++)
+    {
+      if (closing[i] < 0) continue;
+
+      found_base = found_other = 0;
+      for (k = i + 1; k < closing[i]; k++)
+        {
+          if (cls[k] == BIDI_ON) continue;
+          dir = cls[k] == BIDI_L ? BIDI_L : BIDI_R;
+          if (dir == base)
+            found_base = 1;
+          else
+            found_other = 1;
+        }
+      if (!found_base && !found_other) continue;
+
+      direction = base;
+      if (!found_base)
+        {
+          for (k = i - 1; k >= 0 && cls[k] == BIDI_ON; k--);
+          if (k >= 0) direction = cls[k] == BIDI_L ? BIDI_L : BIDI_R;
+        }
+      for (m = 0; m < 2; m++)
+        {
+          k = m == 0 ? i : closing[i];
+          cls[k] = direction;
+          /* combining marks follow their bracket */
+          for (k++; k < n && is_combining_mark(str[k]); k++) cls[k] = direction;
+        }
+    }
+
+  gks_free(stack);
+  gks_free(closing);
+}
+
+/* bring characters from logical into visual (left to right) order */
+static void reorder_bidi_text(FT_UInt *str, int n)
+{
+  bidi_class_t *cls = (bidi_class_t *)gks_malloc(n * sizeof(bidi_class_t));
+  int *level = (int *)gks_malloc(n * sizeof(int));
+  bidi_class_t base = BIDI_L, last, before, after;
+  int i, j, k, base_level, max_level = 0;
+
+  for (i = 0; i < n; i++) cls[i] = bidi_class(str[i]);
+
+  /* P2, P3: the first strong character determines the direction of the text */
+  for (i = 0; i < n; i++)
+    {
+      if (cls[i] == BIDI_L || cls[i] == BIDI_R || cls[i] == BIDI_AL)
+        {
+          base = cls[i] == BIDI_L ? BIDI_L : BIDI_R;
+          break;
+        }
+    }
+  base_level = base == BIDI_R ? 1 : 0;
+
+  /* W1: combining marks take the class of the preceding character */
+  for (i = 0; i < n; i++)
+    {
+      if (cls[i] == BIDI_NSM) cls[i] = i > 0 ? cls[i - 1] : base;
+    }
+  /* W2, W3 */
+  for (i = 0, last = base; i < n; i++)
+    {
+      if (cls[i] == BIDI_L || cls[i] == BIDI_R || cls[i] == BIDI_AL) last = cls[i];
+      if (cls[i] == BIDI_EN && last == BIDI_AL) cls[i] = BIDI_AN;
+      if (cls[i] == BIDI_AL) cls[i] = BIDI_R;
+    }
+  /* W4: a single separator between two numbers */
+  for (i = 1; i < n - 1; i++)
+    {
+      if ((cls[i] == BIDI_ES || cls[i] == BIDI_CS) && cls[i - 1] == BIDI_EN && cls[i + 1] == BIDI_EN) cls[i] = BIDI_EN;
+      if (cls[i] == BIDI_CS && cls[i - 1] == BIDI_AN && cls[i + 1] == BIDI_AN) cls[i] = BIDI_AN;
+    }
+  /* W5, W6: terminators next to a number belong to it, other separators and terminators are neutral */
+  for (i = 0; i < n; i = j)
+    {
+      for (j = i; j < n && cls[j] == BIDI_ET; j++);
+      if (j > i)
+        {
+          int is_number = (i > 0 && cls[i - 1] == BIDI_EN) || (j < n && cls[j] == BIDI_EN);
+          for (k = i; k < j; k++) cls[k] = is_number ? BIDI_EN : BIDI_ON;
+        }
+      else
+        {
+          j++;
+        }
+    }
+  /* W7 */
+  for (i = 0, last = base; i < n; i++)
+    {
+      if (cls[i] == BIDI_ES || cls[i] == BIDI_CS || cls[i] == BIDI_WS) cls[i] = BIDI_ON;
+      if (cls[i] == BIDI_L || cls[i] == BIDI_R) last = cls[i];
+      if (cls[i] == BIDI_EN && last == BIDI_L) cls[i] = BIDI_L;
+    }
+  resolve_brackets(str, cls, n, base);
+  /* N1, N2: neutrals take the direction of the surrounding text if it is the same on both sides */
+  for (i = 0; i < n; i = j)
+    {
+      for (j = i; j < n && cls[j] == BIDI_ON; j++);
+      if (j > i)
+        {
+          before = i == 0 ? base : (cls[i - 1] == BIDI_L ? BIDI_L : BIDI_R);
+          after = j == n ? base : (cls[j] == BIDI_L ? BIDI_L : BIDI_R);
+          for (k = i; k < j; k++) cls[k] = before == after ? before : base;
+        }
+      else
+        {
+          j++;
+        }
+    }
+  /* I1, I2 */
+  for (i = 0; i < n; i++)
+    {
+      if (base_level == 0)
+        level[i] = cls[i] == BIDI_L ? 0 : (cls[i] == BIDI_R ? 1 : 2);
+      else
+        level[i] = cls[i] == BIDI_R ? 1 : 2;
+    }
+  /* L1: trailing white space */
+  for (i = n - 1; i >= 0 && (bidi_class(str[i]) == BIDI_WS || is_format_control(str[i])); i--) level[i] = base_level;
+
+  /* L4, L2 */
+  for (i = 0; i < n; i++)
+    {
+      if (level[i] % 2 == 1) str[i] = mirrored_char(str[i]);
+      if (level[i] > max_level) max_level = level[i];
+    }
+  for (; max_level > 0; max_level--)
+    {
+      for (i = 0; i < n; i = j)
+        {
+          for (j = i; j < n && level[j] >= max_level; j++);
+          for (k = 0; k < (j - i) / 2; k++)
+            {
+              FT_UInt tmp = str[i + k];
+              int tmp_level = level[i + k];
+              str[i + k] = str[j - 1 - k];
+              str[j - 1 - k] = tmp;
+              level[i + k] = level[j - 1 - k];
+              level[j - 1 - k] = tmp_level;
+            }
+          if (j == i) j++;
+        }
+    }
+
+  gks_free(cls);
+  gks_free(level);
+}
+
+/* prepare text containing right-to-left characters for drawing, other text is left unchanged */
+static void layout_rtl_text(FT_Face face, FT_UInt *str, FT_UInt *length, int reorder)
+{
+  FT_UInt i, n;
+
+  for (i = 0; i < *length && !is_rtl_char(str[i]); i++);
+  if (i == *length) return;
+
+  join_arabic_letters(face, str, length);
+  if (reorder) reorder_bidi_text(str, *length);
+
+  for (i = 0, n = 0; i < *length; i++)
+    {
+      if (!is_format_control(str[i])) str[n++] = str[i];
+    }
+  str[n] = 0;
+  *length = n;
 }
 
 int gks_ft_init(void)
@@ -1260,6 +1676,7 @@ unsigned char *gks_ft_get_bitmap(int *x, int *y, int *width, int *height, gks_st
   else
     {
       utf_to_unicode((FT_Bytes)text, unicode_string, &num_glyphs);
+      layout_rtl_text(face, unicode_string, &num_glyphs, direction == GKS_K_TEXT_PATH_RIGHT);
     }
 
   if (direction == GKS_K_TEXT_PATH_LEFT)
@@ -1652,6 +2069,7 @@ static void process_glyphs(FT_Face face, double x, double y, char *text, double 
   else
     {
       utf_to_unicode((FT_Bytes)text, unicode_string, &length);
+      layout_rtl_text(face, unicode_string, &length, 1);
     }
 
   pen_x = 0;
@@ -1806,6 +2224,7 @@ static void process_glyphs3d(FT_Face face, double x, double y, double z, char *t
   if (!init) gks_ft_init();
 
   utf_to_unicode((FT_Bytes)text, unicode_string, &length);
+  layout_rtl_text(face, unicode_string, &length, 1);
 
   pen_x = 0;
   cos_f = cos(phi);
