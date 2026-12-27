@@ -41,6 +41,7 @@
 #define SOCKET_FUNCTION_IS_RUNNING 5
 #define SOCKET_FUNCTION_INQ_WS_STATE 6
 #define SOCKET_FUNCTION_SAMPLE_LOCATOR 7
+#define SOCKET_FUNCTION_SET_WINDOW_ID 8
 
 
 #ifndef MAXPATHLEN
@@ -49,12 +50,25 @@
 
 #define DEFAULT_PORT "8410"
 
-typedef struct
+/*
+ * Each window has its own connection to gksqt, which creates one widget per connection. Therefore, all requests and
+ * replies refer to a window implicitly.
+ */
+typedef struct window_t
 {
+  int id;
   int s;
-  int wstype;
   gks_display_list_t dl;
   double aspect_ratio;
+  struct window_t *next;
+} window_t;
+
+typedef struct
+{
+  int wstype;
+  int open_ws_args[3];
+  window_t *windows;
+  window_t *win; /* currently selected window */
 } ws_state_list;
 
 static gks_state_list_t *gkss;
@@ -454,34 +468,121 @@ static int close_socket(int s)
   return 0;
 }
 
-static void check_socket_connection(ws_state_list *wss)
+static int is_gksqt(const ws_state_list *wss)
 {
-  if (wss->s != -1 && wss->wstype >= 411 && wss->wstype <= 413)
+  return wss->wstype >= 411 && wss->wstype <= 413;
+}
+
+static window_t *add_window(ws_state_list *wss, int id)
+{
+  window_t *win = (window_t *)gks_malloc(sizeof(window_t)), **last;
+
+  win->id = id;
+  win->s = -1;
+  memset(&win->dl, 0, sizeof(win->dl));
+  win->aspect_ratio = 1.0;
+  win->next = NULL;
+
+  for (last = &wss->windows; *last != NULL; last = &(*last)->next);
+  *last = win;
+
+  return win;
+}
+
+static void send_window_id(ws_state_list *wss, window_t *win)
+{
+  /* The id is only needed to distinguish multiple windows. Do not send it otherwise to stay compatible with gksqt
+   * versions which don't know this request. */
+  if (win->s != -1 && is_gksqt(wss) && wss->windows->next != NULL)
     {
+      char request[1 + sizeof(int)];
+      request[0] = SOCKET_FUNCTION_SET_WINDOW_ID;
+      memcpy(request + 1, &win->id, sizeof(int));
+      send_socket(win->s, request, sizeof(request), 0);
+    }
+}
+
+/* Ensure that the current window is connected, returns 0 if no connection could be established */
+static int check_socket_connection(ws_state_list *wss)
+{
+  window_t *win = wss->win;
+  int is_connected;
+
+  if (is_gksqt(wss))
+    {
+      /* `is_running` is shared by all windows, thus it can't be used to detect that a single window was closed */
       char request_type = SOCKET_FUNCTION_IS_ALIVE;
       char reply;
-      if (!(send_socket(wss->s, &request_type, sizeof(request_type), 1) == sizeof(request_type) &&
-            read_socket(wss->s, &reply, sizeof(reply), 1) == sizeof(reply) && reply == SOCKET_FUNCTION_IS_ALIVE))
-        {
-          is_running = 0;
-        }
+      is_connected =
+          win->s != -1 && send_socket(win->s, &request_type, sizeof(request_type), 1) == sizeof(request_type) &&
+          read_socket(win->s, &reply, sizeof(reply), 1) == sizeof(reply) && reply == SOCKET_FUNCTION_IS_ALIVE;
     }
-  if (!is_running)
+  else
+    is_connected = win->s != -1 && is_running;
+
+  if (!is_connected)
     {
-      close_socket(wss->s);
-      wss->s = open_socket(wss->wstype);
-      if (wss->s != -1 && wss->wstype >= 411 && wss->wstype <= 413)
+      if (win->s != -1) close_socket(win->s);
+      win->s = open_socket(wss->wstype);
+      if (win->s != -1 && is_gksqt(wss))
         {
           /* workstation information was already read during OPEN_WS */
           int nbytes;
-          if (read_socket(wss->s, (char *)&nbytes, sizeof(int), 0) == sizeof(int))
+          if (read_socket(win->s, (char *)&nbytes, sizeof(int), 0) == sizeof(int))
             {
               char *buf = gks_malloc(nbytes - (int)sizeof(int));
-              read_socket(wss->s, buf, nbytes - (int)sizeof(int), 0);
+              read_socket(win->s, buf, nbytes - (int)sizeof(int), 0);
               gks_free(buf);
             }
+          send_window_id(wss, win);
         }
     }
+
+  return win->s != -1;
+}
+
+static void select_window(ws_state_list *wss, int id)
+{
+  window_t *previous = wss->win, *win;
+
+  for (win = wss->windows; win != NULL && win->id != id; win = win->next);
+
+  if (win == NULL)
+    {
+      int is_second_window = wss->windows->next == NULL;
+
+      /* the connection is established as soon as it is needed */
+      win = add_window(wss, id);
+      /* `gkss` already contains the state of the new window */
+      gks_dl_write_item(&win->dl, OPEN_WS, 3, 1, 3, wss->open_ws_args, 0, NULL, 0, NULL, 0, NULL, gkss);
+
+      /* the first window was opened without an id */
+      if (is_second_window) send_window_id(wss, wss->windows);
+    }
+  win->dl.state = previous->dl.state;
+  wss->win = win;
+}
+
+static void close_window(ws_state_list *wss, window_t *win)
+{
+  if (win->s != -1)
+    {
+      if (is_gksqt(wss))
+        {
+          char request_type = SOCKET_FUNCTION_CLOSE_WINDOW;
+          char reply;
+          send_socket(win->s, &request_type, 1, 0);
+          /*
+           * Wait for a close reply to give gksqt time to close its server socket. When the reply is received, the gksqt
+           * server socket is guaranteed to be closed if this was the last active connection.
+           * This avoids opening new connections to a closing gksqt application resulting in broken sockets / pipes.
+           */
+          read_socket(win->s, &reply, sizeof(reply), 1);
+        }
+      close_socket(win->s);
+    }
+  if (win->dl.buffer) free(win->dl.buffer);
+  gks_free(win);
 }
 
 void gks_drv_socket(int fctid, int dx, int dy, int dimx, int *ia, int lr1, double *r1, int lr2, double *r2, int lc,
@@ -499,14 +600,17 @@ void gks_drv_socket(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doubl
       wss = (ws_state_list *)gks_malloc(sizeof(ws_state_list));
 
       wss->wstype = ia[2];
-      wss->s = open_socket(ia[2]);
-      if (wss->s == -1)
+      wss->windows = NULL;
+      wss->win = add_window(wss, 1);
+      wss->win->s = open_socket(ia[2]);
+      if (wss->win->s == -1)
         {
           gks_perror("\
 the graphics window could not be opened because no connection to the GKS \
 Qt driver could be established. Please check all Qt warnings to determine \
 whether (or why) 'gksqt' could not be started.\n");
 
+          gks_free(wss->win);
           gks_free(wss);
           wss = NULL;
 
@@ -515,7 +619,7 @@ whether (or why) 'gksqt' could not be started.\n");
       else
         {
           *ptr = wss;
-          if (wss->wstype >= 411 && wss->wstype <= 413)
+          if (is_gksqt(wss))
             {
               /* get workstation information */
               int nbytes;
@@ -528,42 +632,32 @@ whether (or why) 'gksqt' could not be started.\n");
                 int height;
                 char name[6];
               } workstation_information = {sizeof(workstation_information), 0, 0, 0, 0, ""};
-              if (read_socket(wss->s, (char *)&nbytes, sizeof(int), 0) == sizeof(int) &&
+              if (read_socket(wss->win->s, (char *)&nbytes, sizeof(int), 0) == sizeof(int) &&
                   nbytes == workstation_information.nbytes)
                 {
-                  read_socket(wss->s, (char *)&workstation_information + sizeof(int), nbytes - (int)sizeof(int), 0);
+                  read_socket(wss->win->s, (char *)&workstation_information + sizeof(int), nbytes - (int)sizeof(int),
+                              0);
                   ia[0] = workstation_information.width;
                   ia[1] = workstation_information.height;
                   r1[0] = workstation_information.mwidth;
                   r2[0] = workstation_information.mheight;
                 }
             }
-          wss->aspect_ratio = 1.0;
+          memcpy(wss->open_ws_args, ia, sizeof(wss->open_ws_args));
           /*
            * TODO: Send `CREATE_WINDOW` on open workstation or implicit window creation?
            * request_type = SOCKET_FUNCTION_CREATE_WINDOW;
-           * send_socket(wss->s, &request_type, 1, 0);
+           * send_socket(wss->win->s, &request_type, 1, 0);
            */
         }
       break;
 
     case 3:
-      if (wss->wstype >= 411 && wss->wstype <= 413)
+      while (wss->windows != NULL)
         {
-          char reply;
-          request_type = SOCKET_FUNCTION_CLOSE_WINDOW;
-          send_socket(wss->s, &request_type, 1, 0);
-          /*
-           * Wait for a close reply to give gksqt time to close its server socket. When the reply is received, the gksqt
-           * server socket is guaranteed to be closed if this was the last active connection.
-           * This avoids opening new connections to a closing gksqt application resulting in broken sockets / pipes.
-           */
-          read_socket(wss->s, &reply, sizeof(reply), 1);
-        }
-      close_socket(wss->s);
-      if (wss->dl.buffer)
-        {
-          free(wss->dl.buffer);
+          window_t *next = wss->windows->next;
+          close_window(wss, wss->windows);
+          wss->windows = next;
         }
       gks_free(wss);
       wss = NULL;
@@ -572,47 +666,53 @@ whether (or why) 'gksqt' could not be started.\n");
     case 8:
       if (ia[1] & GKS_K_PERFORM_FLAG)
         {
-          check_socket_connection(wss);
+          if (!check_socket_connection(wss)) break;
           request_type = SOCKET_FUNCTION_DRAW;
-          if (wss->wstype >= 411 && wss->wstype <= 413)
+          if (is_gksqt(wss))
             {
-              send_socket(wss->s, &request_type, 1, 0);
+              send_socket(wss->win->s, &request_type, 1, 0);
             }
-          send_socket(wss->s, (char *)&wss->dl.nbytes, sizeof(int), 0);
-          send_socket(wss->s, wss->dl.buffer, wss->dl.nbytes, 0);
+          send_socket(wss->win->s, (char *)&wss->win->dl.nbytes, sizeof(int), 0);
+          send_socket(wss->win->s, wss->win->dl.buffer, wss->win->dl.nbytes, 0);
         }
       break;
 
     case 54: /* set workstation window */
-      wss->aspect_ratio = (r1[1] - r1[0]) / (r2[1] - r2[0]);
+      wss->win->aspect_ratio = (r1[1] - r1[0]) / (r2[1] - r2[0]);
       break;
 
     case 209: /* inq_ws_state */
-      check_socket_connection(wss);
-      if (wss->wstype >= 411 && wss->wstype <= 413)
+      if (!check_socket_connection(wss))
+        {
+          /* unknown size, GKS falls back to the workstation viewport */
+          ia[0] = ia[1] = 0;
+          r1[0] = 1.0;
+          break;
+        }
+      if (is_gksqt(wss))
         {
           char reply[1 + sizeof(gks_ws_state_t)];
           request_type = SOCKET_FUNCTION_INQ_WS_STATE;
-          if (send_socket(wss->s, &request_type, 1, 0) <= 0)
+          if (send_socket(wss->win->s, &request_type, 1, 0) <= 0)
             {
               break;
             }
-          if (read_socket(wss->s, reply, sizeof(reply), 0) <= 0)
+          if (read_socket(wss->win->s, reply, sizeof(reply), 0) <= 0)
             {
               break;
             }
           if (reply[0] == SOCKET_FUNCTION_INQ_WS_STATE)
             {
               const gks_ws_state_t *state = (const gks_ws_state_t *)&reply[1];
-              if (state->width > state->height * wss->aspect_ratio)
+              if (state->width > state->height * wss->win->aspect_ratio)
                 {
-                  ia[0] = (int)(state->height * wss->aspect_ratio + 0.5);
+                  ia[0] = (int)(state->height * wss->win->aspect_ratio + 0.5);
                   ia[1] = state->height;
                 }
               else
                 {
                   ia[0] = state->width;
-                  ia[1] = (int)(state->width / wss->aspect_ratio + 0.5);
+                  ia[1] = (int)(state->width / wss->win->aspect_ratio + 0.5);
                 }
               r1[0] = state->device_pixel_ratio;
             }
@@ -626,17 +726,22 @@ whether (or why) 'gksqt' could not be started.\n");
       break;
 
     case 210: /* sample locator */
-      check_socket_connection(wss);
-      if (wss->wstype >= 411 && wss->wstype <= 413)
+      if (!check_socket_connection(wss))
+        {
+          r1[0] = r2[0] = 0;
+          ia[0] = -1;
+          return;
+        }
+      if (is_gksqt(wss))
         {
           char reply[1 + sizeof(gks_locator_t)];
           request_type = SOCKET_FUNCTION_SAMPLE_LOCATOR;
-          if (send_socket(wss->s, &request_type, 1, 0) <= 0)
+          if (send_socket(wss->win->s, &request_type, 1, 0) <= 0)
             {
               ia[0] = -1;
               break;
             }
-          if (read_socket(wss->s, reply, sizeof(reply), 0) <= 0)
+          if (read_socket(wss->win->s, reply, sizeof(reply), 0) <= 0)
             {
               ia[0] = -1;
               break;
@@ -656,10 +761,14 @@ whether (or why) 'gksqt' could not be started.\n");
             }
         }
       return;
+
+    case SELECT_WINDOW:
+      select_window(wss, ia[0]);
+      return;
     }
 
   if (wss != NULL)
     {
-      gks_dl_write_item(&wss->dl, fctid, dx, dy, dimx, ia, lr1, r1, lr2, r2, lc, chars, gkss);
+      gks_dl_write_item(&wss->win->dl, fctid, dx, dy, dimx, ia, lr1, r1, lr2, r2, lc, chars, gkss);
     }
 }

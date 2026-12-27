@@ -244,6 +244,11 @@ void FORTRAN(gr_inqviewport)(double *xmin, double *xmax, double *ymin, double *y
   gr_inqviewport(xmin, xmax, ymin, ymax);
 }
 
+void FORTRAN(gr_selectwindow)(int *window)
+{
+  gr_selectwindow(*window);
+}
+
 void FORTRAN(gr_selntran)(int *transform)
 {
   gr_selntran(*transform);

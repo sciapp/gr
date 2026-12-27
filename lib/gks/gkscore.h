@@ -119,6 +119,7 @@ extern "C" {
 #define SAMPLE_LOCATOR 210
 #define SET_CLIP_REGION 211
 #define SET_CLIP_SECTOR 212
+#define SELECT_WINDOW 213
 
 #define BEGIN_SELECTION 250
 #define END_SELECTION 251
@@ -209,6 +210,8 @@ typedef struct
   void *ptr;
   double vp[4];
   char *name;
+  double initial_vp[4];
+  struct gks_list *window_vps; /* viewports of the windows which are currently not selected */
 } ws_list_t;
 
 typedef struct
@@ -289,6 +292,8 @@ void gks_inq_pattern_array(int index, int *pa);
 void gks_set_pattern_array(int index, int *pa);
 void gks_inq_rgb(int index, double *red, double *green, double *blue);
 void gks_set_rgb(int index, double red, double green, double blue);
+void gks_save_color_table(double *table);
+void gks_restore_color_table(const double *table);
 void gks_inq_pixel(int index, int *pixel);
 void gks_set_pixel(int index, int pixel);
 void gks_fit_ws_viewport(double *viewport, double xmax, double ymax, double margin);

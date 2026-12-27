@@ -20,7 +20,8 @@ struct SocketFunction
     close_window = 4,
     is_running = 5,
     inq_ws_state = 6,
-    sample_locator = 7
+    sample_locator = 7,
+    set_window_id = 8
   };
 };
 
@@ -36,6 +37,7 @@ public:
   GKSConnection(QTcpSocket *socket, GKSServer &server);
   virtual ~GKSConnection();
   void newWidget();
+  bool is_closing() const { return closing; }
 
 public slots:
   void readClient();
@@ -51,6 +53,9 @@ private:
   static unsigned int index;
   GKSServer &server;
   unsigned int widget_index;
+  int window_id;
+  bool closing;
+  QString renderer;
   static const int window_shift;
   QTcpSocket *socket;
   GKSWidget *widget;
@@ -67,7 +72,7 @@ class GKSServer : public QTcpServer
 public:
   GKSServer(QObject *parent = 0);
   virtual ~GKSServer();
-  bool has_multiple_connections();
+  bool has_other_connections(const GKSConnection &connection) const;
 
 public slots:
   void connectSocket();
