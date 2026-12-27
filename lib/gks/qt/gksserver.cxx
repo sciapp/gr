@@ -38,9 +38,9 @@ inline QRect &operator-=(QRect &rect, const QMargins &margins)
 
 
 GKSConnection::GKSConnection(QTcpSocket *socket, GKSServer &server)
-    : server(server), socket(socket), widget(NULL), dl(NULL), dl_size(0), socket_function(SocketFunction::unknown)
+    : server(server), widget_index(++index), window_id(0), closing(false), socket(socket), widget(NULL), dl(NULL),
+      dl_size(0), socket_function(SocketFunction::unknown)
 {
-  ++index;
   connect(socket, SIGNAL(readyRead()), this, SLOT(readClient()));
   connect(socket, SIGNAL(disconnected()), this, SLOT(disconnectedSocket()));
   // send information about workstation back to client
@@ -115,7 +115,10 @@ void GKSConnection::readClient()
           break;
         case SocketFunction::close_window:
           {
-            bool is_last_connection = !server.has_multiple_connections();
+            /* A client with multiple windows closes its connections one after another. A closed connection may still be
+             * registered when the next close request arrives, so only count connections which are not closing. */
+            closing = true;
+            bool is_last_connection = !server.has_other_connections(*this);
             if (is_last_connection)
               {
                 // Prevent new connections from being accepted
@@ -175,9 +178,7 @@ void GKSConnection::readClient()
 #if QT_VERSION >= QT_VERSION_CHECK(5, 0, 0)
             if (widget != NULL)
               {
-                QPoint mouse_pos = widget->mapFromGlobal(QCursor::pos());
-                x = (double)mouse_pos.x() / widget->width();
-                y = 1.0 - (double)mouse_pos.y() / widget->height();
+                widget->sampleLocator(&x, &y);
                 state = QGuiApplication::mouseButtons();
               }
             else
@@ -190,8 +191,21 @@ void GKSConnection::readClient()
             socket_function = SocketFunction::unknown;
           }
           break;
-        default:
+        case SocketFunction::set_window_id:
+          if (socket->bytesAvailable() < (long)sizeof(int)) return;
+          socket->read((char *)&window_id, sizeof(int));
+          if (widget != NULL)
+            {
+              updateWindowTitle(renderer);
+            }
+          socket_function = SocketFunction::unknown;
           break;
+        default:
+          /* The length of an unknown request is not known either, so there is no way to continue */
+          qWarning("GKSserver: Received unknown request %d", static_cast<int>(socket_function));
+          socket_function = SocketFunction::unknown;
+          socket->abort();
+          return;
         }
     }
 }
@@ -214,15 +228,19 @@ void GKSConnection::disconnectedSocket()
 
 void GKSConnection::updateWindowTitle(QString renderer)
 {
+  /* Prefer the window number of the application if it uses multiple windows */
+  unsigned int window_number = window_id > 0 ? window_id : widget_index;
   std::stringstream window_title_stream;
+
+  this->renderer = renderer;
   window_title_stream << "GKS QtTerm";
-  if (widget_index > 1 && !renderer.isEmpty())
+  if (window_number > 1 && !renderer.isEmpty())
     {
-      window_title_stream << " (" << widget_index << ", " << renderer.toStdString() << ")";
+      window_title_stream << " (" << window_number << ", " << renderer.toStdString() << ")";
     }
-  else if (widget_index > 1)
+  else if (window_number > 1)
     {
-      window_title_stream << " (" << widget_index << ")";
+      window_title_stream << " (" << window_number << ")";
     }
   else if (!renderer.isEmpty())
     {
@@ -234,7 +252,6 @@ void GKSConnection::updateWindowTitle(QString renderer)
 void GKSConnection::newWidget()
 {
   widget = new GKSWidget();
-  widget_index = index;
   updateWindowTitle();
 #if QT_VERSION >= QT_VERSION_CHECK(5, 0, 0)
   QRect screen_geometry = QGuiApplication::primaryScreen()->availableGeometry();
@@ -250,10 +267,10 @@ void GKSConnection::newWidget()
           QMargins(0, 0, GKSWidget::frame_decoration_size().width(), GKSWidget::frame_decoration_size().height());
     }
   QPoint widget_position =
-      QPoint((screen_center.x() - widget->width() / 2 - valid_position_area.left() + index * window_shift) %
+      QPoint((screen_center.x() - widget->width() / 2 - valid_position_area.left() + widget_index * window_shift) %
                      valid_position_area.width() +
                  valid_position_area.left(),
-             (screen_center.y() - widget->height() / 2 - valid_position_area.top() + index * window_shift) %
+             (screen_center.y() - widget->height() / 2 - valid_position_area.top() + widget_index * window_shift) %
                      valid_position_area.height() +
                  valid_position_area.top());
   widget->move(widget_position);
@@ -295,9 +312,13 @@ GKSServer::~GKSServer()
     }
 }
 
-bool GKSServer::has_multiple_connections()
+bool GKSServer::has_other_connections(const GKSConnection &connection) const
 {
-  return connections.size() > 1;
+  for (std::list<const GKSConnection *>::const_iterator it = connections.begin(); it != connections.end(); ++it)
+    {
+      if (*it != &connection && !(*it)->is_closing()) return true;
+    }
+  return false;
 }
 
 void GKSServer::connectSocket()

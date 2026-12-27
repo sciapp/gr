@@ -666,6 +666,8 @@ DLLEXPORT void gks_inq_vp_size(int wkid, int *errind, int *width, int *height, d
 DLLEXPORT void gks_inq_ws_memory(int *errind, const unsigned char **data, size_t *size);
 DLLEXPORT void gks_free_ws_memory(void);
 DLLEXPORT void gks_sample_locator(int wkid, int *errind, double *x, double *y, int *buttons);
+DLLEXPORT void gks_select_window(int window);
+DLLEXPORT void gks_inq_current_window(int *errind, int *window);
 DLLEXPORT void gks_emergency_close(void);
 
 DLLEXPORT void gks_set_text_slant(double slant);
