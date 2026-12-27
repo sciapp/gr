@@ -334,6 +334,7 @@ DLLEXPORT void gr_deactivatews(int);
 DLLEXPORT void gr_configurews(void);
 DLLEXPORT void gr_clearws(void);
 DLLEXPORT void gr_updatews(void);
+DLLEXPORT void gr_selectwindow(int);
 DLLEXPORT void gr_polyline(int, double *, double *);
 DLLEXPORT void gr_polymarker(int, double *, double *);
 DLLEXPORT void gr_text(double, double, const char *);

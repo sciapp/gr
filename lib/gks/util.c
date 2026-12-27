@@ -454,6 +454,10 @@ static double rgb[MAX_COLOR][3] = {
     {1.00000, 0.55686, 0.00000}, {0.70196, 0.15686, 0.31765}, {0.95686, 0.78431, 0.00000}, {0.49804, 0.09412, 0.05098},
     {0.57647, 0.66667, 0.00000}, {0.34902, 0.20000, 0.08235}, {0.94510, 0.22745, 0.07451}, {0.13725, 0.17255, 0.08627}};
 
+/* The default color table is saved before the first modification */
+static double default_rgb[MAX_COLOR][3];
+static int default_rgb_saved = 0;
+
 static const char *symbol2utf[256] = {
     "\x3f",         "\x3f",         "\x3f",         "\x3f",         "\x3f",         "\x3f",         "\x3f",
     "\x3f",         "\x3f",         "\x3f",         "\x3f",         "\x3f",         "\x3f",         "\x3f",
@@ -656,10 +660,30 @@ void gks_set_rgb(int index, double red, double green, double blue)
 {
   if (index >= 0 && index < MAX_COLOR)
     {
+      if (!default_rgb_saved)
+        {
+          memcpy(default_rgb, rgb, sizeof(rgb));
+          default_rgb_saved = 1;
+        }
       rgb[index][0] = red;
       rgb[index][1] = green;
       rgb[index][2] = blue;
     }
+}
+
+/* Copy the current color table to `table`, which must provide space for `3 * MAX_COLOR` values */
+void gks_save_color_table(double *table)
+{
+  memcpy(table, rgb, sizeof(rgb));
+}
+
+/* Replace the current color table by `table` or by the default color table if `table` is `NULL` */
+void gks_restore_color_table(const double *table)
+{
+  if (table != NULL)
+    memcpy(rgb, table, sizeof(rgb));
+  else if (default_rgb_saved)
+    memcpy(rgb, default_rgb, sizeof(rgb));
 }
 
 void gks_fit_ws_viewport(double *viewport, double xmax, double ymax, double margin)

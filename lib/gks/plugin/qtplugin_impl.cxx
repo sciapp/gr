@@ -2024,6 +2024,17 @@ static void set_clip_rect(int tnr)
     }
 }
 
+/*
+ * Apply the clipping rectangle which is part of the GKS state at the beginning of a display list. gksqt keeps its
+ * painter between two frames, so it would otherwise use the clipping rectangle of the previous frame.
+ */
+static void init_clip_rect(void)
+{
+#ifndef QT_PLUGIN_USED_AS_PLUGIN_CODE
+  set_clip_rect(gkss->cntnr);
+#endif
+}
+
 static void set_color_rep(int color, double red, double green, double blue)
 {
   int i;
@@ -3299,6 +3310,7 @@ static void qt_dl_render(int fctid, int dx, int dy, int dimx, int *ia, int lr1, 
 
       gkss->fontfile = fontfile;
       gks_init_core(gkss);
+      init_clip_rect();
       break;
 
     case 4:
@@ -3408,6 +3420,7 @@ static void qt_dl_render(int fctid, int dx, int dy, int dimx, int *ia, int lr1, 
 
       set_xform();
       init_norm_xform();
+      init_clip_rect();
       break;
 
     case 55:
@@ -3425,6 +3438,7 @@ static void qt_dl_render(int fctid, int dx, int dy, int dimx, int *ia, int lr1, 
         }
       set_xform();
       init_norm_xform();
+      init_clip_rect();
       break;
 
     case 109:

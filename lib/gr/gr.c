@@ -968,6 +968,42 @@ static char *titles3d[3] = {NULL, NULL, NULL};
 
 static double titles3d_text_height = 0;
 
+/* All parts of the GR state which describe the contents of a window. Settings of the application or the environment
+ * (e.g. streaming, double buffering, volume rendering) and saved contexts are shared by all windows. */
+typedef struct window_state
+{
+  int id;
+  struct window_state *next;
+
+  norm_xform nx;
+  linear_xform lx;
+  world_xform wx;
+  transformation_xform tx;
+  projection_xform gpx;
+  interaction_xform ix;
+  state_list *ctx, *state;
+  int state_saved, def_color;
+  double txoff[2];
+  double vxmin, vxmax, vymin, vymax;
+  double cxl, cxr, cyf, cyb, czb, czt;
+  int arrow_style;
+  double arrow_size;
+  int scientific_format;
+  int first_color, last_color;
+  bool share_colormap;
+  unsigned int rgb[MAX_COLOR], used[MAX_COLOR];
+  double color_lim_min, color_lim_max;
+  int colormap;
+  int math_font;
+  double sizex;
+  char *titles3d[3];
+  double titles3d_text_height;
+} window_state_t;
+
+static int current_window = 1;
+static window_state_t *window_states = NULL; /* states of the windows which are currently not selected */
+static window_state_t *default_window_state = NULL;
+
 static char *xcalloc(int count, int size)
 {
   char *result = (char *)calloc(count, size);
@@ -1419,6 +1455,116 @@ static int setscale(int options)
   return result;
 }
 
+static void save_window_state(window_state_t *w)
+{
+  w->nx = nx;
+  w->lx = lx;
+  w->wx = wx;
+  w->tx = tx;
+  w->gpx = gpx;
+  w->ix = ix;
+  w->ctx = ctx;
+  w->state = state;
+  w->state_saved = state_saved;
+  w->def_color = def_color;
+  memcpy(w->txoff, txoff, sizeof(txoff));
+  w->vxmin = vxmin;
+  w->vxmax = vxmax;
+  w->vymin = vymin;
+  w->vymax = vymax;
+  w->cxl = cxl;
+  w->cxr = cxr;
+  w->cyf = cyf;
+  w->cyb = cyb;
+  w->czb = czb;
+  w->czt = czt;
+  w->arrow_style = arrow_style;
+  w->arrow_size = arrow_size;
+  w->scientific_format = scientific_format;
+  w->first_color = first_color;
+  w->last_color = last_color;
+  w->share_colormap = share_colormap;
+  memcpy(w->rgb, rgb, sizeof(rgb));
+  memcpy(w->used, used, sizeof(used));
+  w->color_lim_min = color_lim_min;
+  w->color_lim_max = color_lim_max;
+  w->colormap = colormap;
+  w->math_font = math_font;
+  w->sizex = sizex;
+  memcpy(w->titles3d, titles3d, sizeof(titles3d));
+  w->titles3d_text_height = titles3d_text_height;
+}
+
+static void restore_window_state(const window_state_t *w)
+{
+  nx = w->nx;
+  lx = w->lx;
+  wx = w->wx;
+  tx = w->tx;
+  gpx = w->gpx;
+  ix = w->ix;
+  ctx = w->ctx;
+  state = w->state;
+  state_saved = w->state_saved;
+  def_color = w->def_color;
+  memcpy(txoff, w->txoff, sizeof(txoff));
+  vxmin = w->vxmin;
+  vxmax = w->vxmax;
+  vymin = w->vymin;
+  vymax = w->vymax;
+  cxl = w->cxl;
+  cxr = w->cxr;
+  cyf = w->cyf;
+  cyb = w->cyb;
+  czb = w->czb;
+  czt = w->czt;
+  arrow_style = w->arrow_style;
+  arrow_size = w->arrow_size;
+  scientific_format = w->scientific_format;
+  first_color = w->first_color;
+  last_color = w->last_color;
+  share_colormap = w->share_colormap;
+  memcpy(rgb, w->rgb, sizeof(rgb));
+  memcpy(used, w->used, sizeof(used));
+  color_lim_min = w->color_lim_min;
+  color_lim_max = w->color_lim_max;
+  colormap = w->colormap;
+  math_font = w->math_font;
+  sizex = w->sizex;
+  memcpy(titles3d, w->titles3d, sizeof(titles3d));
+  titles3d_text_height = w->titles3d_text_height;
+}
+
+/* GKS forgets all windows when it is closed, only the state of the current window is kept */
+static void free_window_states(void)
+{
+  window_state_t *next;
+  int i;
+
+  while (window_states != NULL)
+    {
+      next = window_states->next;
+      for (i = 0; i < 3; i++) free(window_states->titles3d[i]);
+      free(window_states->state);
+      free(window_states);
+      window_states = next;
+    }
+  current_window = 1;
+}
+
+static void init_color_state(int wkid)
+{
+  int color, errind;
+  double r, g, b;
+
+  for (color = 0; color < MAX_COLOR; color++)
+    {
+      gks_inq_color_rep(wkid, color, GKS_K_VALUE_SET, &errind, &r, &g, &b);
+      rgb[color] = ((nint(r * 255) & 0xff)) | ((nint(g * 255) & 0xff) << 8) | ((nint(b * 255) & 0xff) << 16);
+      used[color] = 0;
+    }
+}
+
 static void initialize(int state)
 {
   int tnr = WC, font = 3, options = 0;
@@ -1426,6 +1572,13 @@ static void initialize(int state)
   int asf[13] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
   double size = 2, height = 0.027;
   const char *env;
+
+  if (default_window_state == NULL)
+    {
+      /* nothing was modified yet, so keep the defaults for windows which are created later */
+      default_window_state = (window_state_t *)xcalloc(1, sizeof(window_state_t));
+      save_window_state(default_window_state);
+    }
 
   if (state == GKS_K_GKCL)
     {
@@ -1510,8 +1663,7 @@ static void resetgks(void)
 
 static void initgks(void)
 {
-  int state, errfil = 0, wkid = DEFAULT_WORKSTATION_ID, errind, conid, wtype, color;
-  double r, g, b;
+  int state, errfil = 0, wkid = DEFAULT_WORKSTATION_ID, errind, conid, wtype;
 
   gks_inq_operating_state(&state);
   if (state == GKS_K_GKCL) gks_open_gks(errfil);
@@ -1543,12 +1695,7 @@ static void initgks(void)
         fprintf(stderr, "%s: open failed\n", display);
     }
 
-  for (color = 0; color < MAX_COLOR; color++)
-    {
-      gks_inq_color_rep(wkid, color, GKS_K_VALUE_SET, &errind, &r, &g, &b);
-      rgb[color] = ((nint(r * 255) & 0xff)) | ((nint(g * 255) & 0xff) << 8) | ((nint(b * 255) & 0xff) << 16);
-      used[color] = 0;
-    }
+  init_color_state(wkid);
 
 #ifdef SIGUSR1
   if (gks_getenv("GKS_NO_EXIT_HANDLER") == NULL)
@@ -1585,6 +1732,7 @@ void gr_opengks(void)
 void gr_closegks(void)
 {
   gks_close_gks();
+  free_window_states();
   autoinit = 1;
 }
 
@@ -4231,7 +4379,64 @@ void gr_samplelocator(double *x, double *y, int *state)
 void gr_emergencyclosegks(void)
 {
   gks_emergency_close();
+  free_window_states();
   autoinit = 1;
+}
+
+/*!
+ * Select the window that receives all subsequent output.
+ *
+ * \param[in] window Window identifier (> 0). Window 1 is selected by default.
+ *
+ * Each window has its own contents, size, attributes, transformations, scales and colormap. A window that is selected
+ * for the first time is empty and starts with the default settings. It appears on the screen with the next call of
+ * `gr_updatews`. When a window is selected again, all its settings are restored and further graphics operations are
+ * added to its existing contents. `gr_clearws` and `gr_updatews` only affect the selected window.
+ *
+ * Multiple windows are supported by gksqt (workstation types 411, 412 and 413). With other workstation types an error
+ * message is printed and the current window remains selected.
+ */
+void gr_selectwindow(int window)
+{
+  int errind, selected;
+  window_state_t *w, **link;
+
+  check_autoinit;
+
+  if (window == current_window) return;
+
+  gks_select_window(window);
+  gks_inq_current_window(&errind, &selected);
+  if (errind != GKS_K_NO_ERROR || selected != window) return; /* the error was already reported by GKS */
+
+  w = (window_state_t *)xmalloc(sizeof(window_state_t));
+  w->id = current_window;
+  save_window_state(w);
+  w->next = window_states;
+  window_states = w;
+
+  for (link = &window_states; *link != NULL && (*link)->id != window; link = &(*link)->next);
+
+  if (*link != NULL)
+    {
+      w = *link;
+      *link = w->next;
+      restore_window_state(w);
+      free(w);
+    }
+  else
+    {
+      int saved_double_buf = double_buf;
+
+      restore_window_state(default_window_state);
+      initialize(GKS_K_GKCL);
+      double_buf = saved_double_buf; /* depends on the workstation type which did not change */
+      init_color_state(DEFAULT_WORKSTATION_ID);
+    }
+
+  current_window = window;
+
+  if (flag_stream) gr_writestream("<selectwindow window=\"%d\"/>\n", window);
 }
 
 static void updatews(int wkid, void *foo)
@@ -12516,6 +12721,18 @@ static void latex2image(const char *string, int pointSize, double *rgb, int *wid
       temp = (char *)gks_getenv("TEMP");
 #else
       temp = mkdtemp(template);
+      if (temp == NULL)
+        {
+          /* `/tmp` might not be writable, e.g. in sandboxed environments */
+          const char *env = gks_getenv("TMPDIR");
+          if (env != NULL && *env)
+            {
+              char *user_template = (char *)xmalloc(strlen(env) + sizeof("/gr-temp-XXXXXX"));
+              sprintf(user_template, "%s/gr-temp-XXXXXX", env);
+              temp = mkdtemp(user_template);
+              if (temp == NULL) free(user_template);
+            }
+        }
 #endif
       if (temp == NULL) temp = TMPDIR;
     }
@@ -12540,6 +12757,11 @@ static void latex2image(const char *string, int pointSize, double *rgb, int *wid
       null = "/dev/null";
       stream = fopen(tex, "w");
 #endif
+      if (stream == NULL)
+        {
+          fprintf(stderr, "latex: failed to create temporary file '%s'\n", tex);
+          return;
+        }
       if (preamble == NULL)
         {
           preamble = (char *)gks_getenv("GR_LATEX_PREAMBLE");
