@@ -206,6 +206,7 @@ typedef struct ws_state_list_t
   unsigned char *patterns;
   int pattern_counter, use_symbols;
   double dashes[10];
+  int use_even_dimensions;
 } ws_state_list;
 
 static ws_state_list *p;
@@ -1558,6 +1559,13 @@ static void write_to_six(char *path, int width, int height, unsigned char *data)
   free(heap.buf);
 }
 
+static cairo_status_t write_png_data(void *closure, const unsigned char *data, unsigned int length)
+{
+  int fd = *(int *)closure;
+
+  return gks_write_file(fd, (void *)data, length) == (int)length ? CAIRO_STATUS_SUCCESS : CAIRO_STATUS_WRITE_ERROR;
+}
+
 static void write_page(void)
 {
   char path[MAXPATHLEN];
@@ -1573,8 +1581,16 @@ static void write_page(void)
 
   if (p->wtype == 140)
     {
+      int fd;
+
       gks_filepath(path, p->path, "png", p->page_counter, 0);
-      cairo_surface_write_to_png(p->surface, path);
+      fd = gks_open_file(path, "w");
+      if (fd >= 0)
+        {
+          cairo_status_t status = cairo_surface_write_to_png_stream(p->surface, write_png_data, &fd);
+          if (status != CAIRO_STATUS_SUCCESS) gks_perror("can't write PNG file (%s)", cairo_status_to_string(status));
+          gks_close_file(fd);
+        }
     }
 #ifndef NO_X11
   else if (p->wtype == 141)
@@ -2490,7 +2506,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
 #ifdef __APPLE__
       if (p->wtype == 140 && chars != NULL)
         {
-          if (*chars == '!')
+          if (*chars == '!' && chars[1] >= '0' && chars[1] <= '9')
             {
               p->conid = atoi(chars + 1);
               if (fcntl(p->conid, F_GETPATH, file_path) != -1)
@@ -2678,6 +2694,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
         }
 #endif
 
+      p->use_even_dimensions = gks_getenv("GKS_USE_EVEN_DIMENSIONS") != NULL;
       p->transparency = 1.0;
       p->linewidth = p->nominal_size;
 
@@ -2900,14 +2917,18 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
 
           if (p->wtype != 143 || p->mem_resizable)
             {
-              p->width = p->viewport[1] * p->w / p->mw;
-              p->height = p->viewport[3] * p->h / p->mh;
-              /* We ensure that the height and width are divisible by 2 to
-                 avoid problems in ffmpeg when converting a PNG image sequence
-                 into a video file
-               */
-              p->width -= p->width % 2;
-              p->height -= p->height % 2;
+              p->width = nint(p->viewport[1] * p->w / p->mw);
+              p->height = nint(p->viewport[3] * p->h / p->mh);
+              if (p->use_even_dimensions)
+                {
+                  /* We ensure that the height and width are divisible by 2
+                     to avoid problems in ffmpeg when converting a PNG image
+                     sequence into a video file with libx264
+                     see https://ffmpeg-cookbook.com/en/articles/fix-height-not-divisible-by-2/
+                   */
+                  p->width -= p->width % 2;
+                  p->height -= p->height % 2;
+                }
               p->nominal_size = min(p->width, p->height) / 500.0;
               if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
             }

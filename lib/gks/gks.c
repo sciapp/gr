@@ -42,7 +42,18 @@ static double f_arr_1[6], f_arr_2[6];
 static char c_arr[1];
 static int id = 0;
 
+static int memory_wkid = 0; /* open workstation that writes to memory */
+
 static gks_list_t *open_ws = NULL, *active_ws = NULL, *av_ws_types = NULL;
+
+typedef struct
+{
+  gks_state_list_t state;
+  double rgb[MAX_COLOR][3];
+} window_state_t;
+
+static int current_window = 1;
+static gks_list_t *window_states = NULL; /* states of the windows which are currently not selected */
 
 static ws_descr_t ws_types[] = {
     {2, GKS_K_METERS, 1.00000, 1.00000, 65536, 65536, 4, "mf", NULL, "MO"},
@@ -654,6 +665,12 @@ void gks_close_gks(void)
           fontfile = 0;
         }
 
+      gks_free_memory();
+
+      gks_list_free(window_states);
+      window_states = NULL;
+      current_window = 1;
+
       gks_list_free(av_ws_types);
       gks_free((void *)s);
       s = NULL;
@@ -690,6 +707,36 @@ static int open_file(char *name, int wtype)
   return fd < 0 ? 1 : fd;
 }
 
+static int have_memory_output(int wtype)
+{
+  return wtype == 101 || wtype == 102 || /* pdf */
+         wtype == 140 ||                 /* png (cairo) */
+         wtype == 382;                   /* svg */
+}
+
+static int has_window_support(int wtype)
+{
+#ifndef __EMSCRIPTEN__
+  return wtype == 411 || wtype == 412 || wtype == 413; /* gksqt */
+#else
+  GKS_UNUSED(wtype);
+  return 0;
+#endif
+}
+
+static void select_ws_window(ws_list_t *ws, int window)
+{
+#ifndef __EMSCRIPTEN__
+  i_arr[0] = window;
+
+  /* call the device driver */
+  gks_drv_socket(SELECT_WINDOW, 1, 1, 1, i_arr, 0, f_arr_1, 0, f_arr_2, 0, c_arr, &ws->ptr);
+#else
+  GKS_UNUSED(ws);
+  GKS_UNUSED(window);
+#endif
+}
+
 void gks_open_ws(int wkid, char *path, int wtype)
 {
   ws_list_t *ws;
@@ -709,7 +756,21 @@ void gks_open_ws(int wkid, char *path, int wtype)
 
               if (gks_list_find(open_ws, wkid) == NULL)
                 {
-                  if (wtype != 5 || s->wiss == 0)
+                  if (gks_is_memory_path(path) && !have_memory_output(wtype))
+                    {
+                      gks_perror("workstation type %d does not support memory output", wtype);
+
+                      /* Open failed */
+                      gks_report_error(OPEN_WS, 901);
+                    }
+                  else if (gks_is_memory_path(path) && memory_wkid != 0)
+                    {
+                      gks_perror("memory output is already used by workstation %d", memory_wkid);
+
+                      /* Open failed */
+                      gks_report_error(OPEN_WS, 901);
+                    }
+                  else if (wtype != 5 || s->wiss == 0)
                     {
                       ws = (ws_list_t *)gks_malloc(sizeof(ws_list_t));
 
@@ -726,12 +787,18 @@ void gks_open_ws(int wkid, char *path, int wtype)
                           else
                             ws->path = NULL;
                         }
+                      else if (gks_is_memory_path(path))
+                        {
+                          ws->path = gks_open_memory();
+                          memory_wkid = wkid;
+                        }
                       else
                         ws->path = gks_strdup(path);
 
                       ws->wtype = wtype;
                       ws->conid = 0;
                       ws->name = descr->name;
+                      ws->window_vps = NULL;
 
                       if (descr->env)
                         {
@@ -743,7 +810,7 @@ void gks_open_ws(int wkid, char *path, int wtype)
                         }
                       if (ws->path)
                         {
-                          if (*ws->path != '!')
+                          if (*ws->path != '!' || wkid == memory_wkid)
                             {
                               if (wtype == 2 || wtype == 3 || wtype == 5 || /* mf and wiss */
                                   (wtype >= 61 && wtype <= 64) ||           /* ps */
@@ -813,12 +880,16 @@ void gks_open_ws(int wkid, char *path, int wtype)
                               ws->vp[1] = 500.0 / p->unitsx * p->sizex;
                               ws->vp[3] = 500.0 / p->unitsy * p->sizey;
                             }
+                          memmove(ws->initial_vp, ws->vp, sizeof(ws->vp));
+
+                          /* the selected window is part of the GKS state, thus it also applies to new workstations */
+                          if (current_window != 1 && has_window_support(wtype)) select_ws_window(ws, current_window);
                         }
                       else
                         {
                           if (ws->conid && ws->conid != 1)
                             if (ws->path)
-                              if (*ws->path != '!')
+                              if (*ws->path != '!' || wkid == memory_wkid)
                                 {
                                   if (s->debug)
                                     fprintf(stdout, "[DEBUG:GKS] close file '%s' (fd=%d)\n", ws->path, ws->conid);
@@ -833,6 +904,8 @@ void gks_open_ws(int wkid, char *path, int wtype)
                           open_ws = gks_list_del(open_ws, wkid);
 
                           if (open_ws == NULL) state = GKS_K_GKOP;
+
+                          if (wkid == memory_wkid) memory_wkid = 0;
 
                           /* Open failed */
                           gks_report_error(OPEN_WS, 901);
@@ -884,14 +957,18 @@ void gks_close_ws(int wkid)
 
                   if (ws->conid && ws->conid != 1)
                     if (ws->path)
-                      if (*ws->path != '!')
+                      if (*ws->path != '!' || wkid == memory_wkid)
                         {
                           if (s->debug) fprintf(stdout, "[DEBUG:GKS] close file '%s' (fd=%d)\n", ws->path, ws->conid);
 
                           gks_close_file(ws->conid);
                         }
 
+                  if (wkid == memory_wkid) memory_wkid = 0;
+
                   if (ws->path) free(ws->path);
+
+                  gks_list_free(ws->window_vps);
 
                   /* remove workstation identifier from the set of open
                      workstations */
@@ -3227,6 +3304,34 @@ void gks_inq_vp_size(int wkid, int *errind, int *width, int *height, double *dev
     *errind = GKS_K_ERROR;
 }
 
+/*!
+ * Inquire the output of the workstation that was opened with the path "!mem" or "!mem.<type>".
+ *
+ * \param[out] errind Error indicator, GKS_K_ERROR if there is no memory output
+ * \param[out] data Most recent page (or the PDF document, which is written when the workstation is closed)
+ * \param[out] size Size of the data in bytes
+ *
+ * Only one workstation at a time can write to memory. The data is owned by GKS and remains available after closing the
+ * workstation. It is valid until another page is written, the memory is released by `gks_free_ws_memory`, another
+ * workstation is opened with memory output, or GKS is closed.
+ */
+void gks_inq_ws_memory(int *errind, const unsigned char **data, size_t *size)
+{
+  gks_memory_t *memory = gks_get_memory();
+
+  *errind = memory->size > 0 ? GKS_K_NO_ERROR : GKS_K_ERROR;
+  *data = memory->size > 0 ? memory->data : NULL;
+  *size = memory->size;
+}
+
+/*!
+ * Release the memory output. The workstation may still be open.
+ */
+void gks_free_ws_memory(void)
+{
+  gks_free_memory();
+}
+
 void gks_sample_locator(int wkid, int *errind, double *x, double *y, int *buttons)
 {
   gks_list_t *element;
@@ -3265,6 +3370,126 @@ void gks_sample_locator(int wkid, int *errind, double *x, double *y, int *button
     }
   else
     *errind = GKS_K_ERROR;
+}
+
+/*!
+ * Select the window that receives all subsequent output.
+ *
+ * \param[in] window Window identifier (> 0). Window 1 is selected by default.
+ *
+ * Every window has its own display list, workstation state (workstation window and viewport, color table) and GKS state
+ * (attributes, normalization transformations, clipping). A window that is selected for the first time starts with an
+ * empty display list and GKS default values. When a window is selected again, its state is restored, so that further
+ * output primitives are added to its existing contents.
+ *
+ * Settings that belong to the application (e.g. the input encoding) are shared by all windows.
+ *
+ * Multiple windows are supported by the gksqt workstation types (411, 412, 413). Windows cannot be switched while a
+ * workstation of another type is open for output, because such a workstation could not follow the change of state.
+ */
+void gks_select_window(int window)
+{
+  gks_list_t *element;
+  ws_list_t *ws;
+  window_state_t *saved;
+  gks_state_list_t previous;
+  double *vp;
+  int num_windowed_ws = 0, category;
+
+  if (state != GKS_K_WSOP && state != GKS_K_WSAC)
+    {
+      /* GKS not in proper state. GKS must be either in the state
+         WSOP or in the state WSAC */
+      gks_report_error(SELECT_WINDOW, 6);
+      return;
+    }
+  if (window <= 0)
+    {
+      gks_perror("invalid window identifier (%d)", window);
+      return;
+    }
+  if (window == current_window) return;
+
+  for (element = open_ws; element != NULL; element = element->next)
+    {
+      ws = (ws_list_t *)element->ptr;
+      if (has_window_support(ws->wtype))
+        {
+          num_windowed_ws++;
+          continue;
+        }
+      category = workstation_category(ws->wkid);
+      if (category != GKS_K_WSCAT_WISS && category != GKS_K_WSCAT_MI)
+        {
+          gks_perror("can't select window %d, workstation type %d does not support multiple windows", window,
+                     ws->wtype);
+          return;
+        }
+    }
+  if (num_windowed_ws == 0)
+    {
+      gks_perror("can't select window %d, no open workstation supports multiple windows", window);
+      return;
+    }
+
+  memmove(&previous, s, sizeof(gks_state_list_t));
+
+  /* save the state of the current window */
+  saved = (window_state_t *)gks_malloc(sizeof(window_state_t));
+  memmove(&saved->state, s, sizeof(gks_state_list_t));
+  gks_save_color_table(&saved->rgb[0][0]);
+  window_states = gks_list_add(window_states, current_window, saved);
+
+  if ((element = gks_list_find(window_states, window)) != NULL)
+    {
+      saved = (window_state_t *)element->ptr;
+      memmove(s, &saved->state, sizeof(gks_state_list_t));
+      gks_restore_color_table(&saved->rgb[0][0]);
+      window_states = gks_list_del(window_states, window);
+    }
+  else
+    {
+      gks_init_gks();
+      gks_restore_color_table(NULL);
+    }
+
+  /* these members don't describe a window, but the application or the GKS kernel itself */
+  s->wiss = previous.wiss;
+  s->version = previous.version;
+  s->fontfile = previous.fontfile;
+  s->input_encoding = previous.input_encoding;
+  s->callback = previous.callback;
+  s->in_exit_handler = previous.in_exit_handler;
+  s->debug = previous.debug;
+
+  for (element = open_ws; element != NULL; element = element->next)
+    {
+      gks_list_t *vp_element;
+
+      ws = (ws_list_t *)element->ptr;
+      if (!has_window_support(ws->wtype)) continue;
+
+      vp = (double *)gks_malloc(sizeof(ws->vp));
+      memmove(vp, ws->vp, sizeof(ws->vp));
+      ws->window_vps = gks_list_add(ws->window_vps, current_window, vp);
+      if ((vp_element = gks_list_find(ws->window_vps, window)) != NULL)
+        {
+          memmove(ws->vp, vp_element->ptr, sizeof(ws->vp));
+          ws->window_vps = gks_list_del(ws->window_vps, window);
+        }
+      else
+        memmove(ws->vp, ws->initial_vp, sizeof(ws->vp));
+
+      select_ws_window(ws, window);
+    }
+
+  current_window = window;
+}
+
+void gks_inq_current_window(int *errind, int *window)
+{
+  *errind = state >= GKS_K_WSOP ? GKS_K_NO_ERROR : GKS_K_ERROR;
+  *window = current_window;
 }
 
 void gks_emergency_close(void)

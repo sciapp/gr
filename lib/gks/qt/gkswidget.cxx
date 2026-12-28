@@ -18,7 +18,10 @@
 #endif
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
+#include <QtGui/QCursor>
+#include <QtGui/QMouseEvent>
 #include <QtGui/QResizeEvent>
+#include <QtGui/QWheelEvent>
 #include <QtGui/QImage>
 #include <QtGui/QPicture>
 #include <QIcon>
@@ -34,7 +37,20 @@
 #include "gkswidget.h"
 
 
+#define MAX_VIEW_ZOOM 100.0
+/* Mouse buttons belong to the application if it sampled the locator within this time (in milliseconds) */
+#define LOCATOR_TIMEOUT 1000
+
 QSize GKSWidget::frame_decoration_size_ = QSize();
+
+static QPointF mouse_position(const QMouseEvent *event)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+  return event->position();
+#else
+  return QPointF(event->pos());
+#endif
+}
 
 static void create_pixmap(ws_state_list *p)
 {
@@ -75,8 +91,10 @@ static void resize_pixmap(int width, int height)
 }
 
 GKSWidget::GKSWidget(QWidget *parent)
-    : QWidget(parent), is_mapped(false), resize_requested_by_application(false), dl(NULL)
+    : QWidget(parent), is_mapped(false), resize_requested_by_application(false), dl(NULL), view_zoom(1.0),
+      view_origin(0.0, 0.0), is_panning(false)
 {
+  memset(&gks_state, 0, sizeof(gks_state));
   widget_state_list = new ws_state_list;
   p = widget_state_list;
   x = y = 0;
@@ -117,6 +135,10 @@ GKSWidget::GKSWidget(QWidget *parent)
 
 GKSWidget::~GKSWidget()
 {
+  /* The painter must be destroyed before its paint device */
+  widget_state_list->painter.reset();
+  delete widget_state_list->pixmap;
+  if (p == widget_state_list) p = &p_;
   delete widget_state_list;
   delete[] dl;
 }
@@ -132,9 +154,7 @@ void GKSWidget::paintEvent(QPaintEvent *)
   if (dl)
     {
       QPainter painter(this);
-      p = widget_state_list;
-      if (!dl_contains_only_background_fctid(dl)) p->pixmap->fill(Qt::white);
-      interp(dl);
+      render();
       painter.drawPixmap(0, 0, *(p->pixmap));
       if (p->memory_plugin_wstype)
         {
@@ -156,8 +176,128 @@ void GKSWidget::paintEvent(QPaintEvent *)
     }
 }
 
+void GKSWidget::render()
+{
+  const bool only_background = dl_contains_only_background_fctid(dl);
+
+  /* The renderer uses global state, so switch to the state of this widget */
+  p = widget_state_list;
+  *gkss = gks_state;
+
+  for (int i = 0; i < 2; i++)
+    {
+      const QPixmap *pixmap = p->pixmap;
+      /* A frozen background already contains the transformed plot and must not be transformed again */
+      const bool use_view = view_zoom > 1.0 && !only_background && !p->painter->hasBackground();
+
+      if (!only_background)
+        {
+          p->pixmap->fill(Qt::white);
+          /* The painter still has the clipping region of the previous frame, which depends on the previous view */
+          p->painter->setClipRect(0, 0, p->width, p->height);
+        }
+      if (use_view)
+        {
+          p->painter->setTransform(viewTransform());
+        }
+      interp(dl);
+      p->painter->resetTransform();
+      /* If the display list changed the size of the window, the pixmap was replaced and the transformation got lost */
+      if (!use_view || p->pixmap == pixmap) break;
+    }
+
+  gks_state = *gkss;
+}
+
+QTransform GKSWidget::viewTransform() const
+{
+  return QTransform(view_zoom, 0, 0, view_zoom, -view_origin.x() * width() * view_zoom,
+                    -view_origin.y() * height() * view_zoom);
+}
+
+void GKSWidget::setView(double zoom, const QPointF &origin)
+{
+  view_zoom = max(1.0, min(zoom, MAX_VIEW_ZOOM));
+  /* Do not move the plot out of the window */
+  const double max_origin = 1.0 - 1.0 / view_zoom;
+  view_origin = QPointF(max(0.0, min(origin.x(), max_origin)), max(0.0, min(origin.y(), max_origin)));
+  update();
+}
+
+bool GKSWidget::isLocatorInUse() const
+{
+  return locator_timer.isValid() && locator_timer.elapsed() < LOCATOR_TIMEOUT;
+}
+
+void GKSWidget::sampleLocator(double *x, double *y)
+{
+  const QPoint pos = mapFromGlobal(QCursor::pos());
+
+  /* The application expects coordinates of the plot, regardless of the visible part */
+  *x = view_origin.x() + (double)pos.x() / width() / view_zoom;
+  *y = 1.0 - (view_origin.y() + (double)pos.y() / height() / view_zoom);
+  locator_timer.start();
+}
+
+void GKSWidget::wheelEvent(QWheelEvent *event)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+  const QPointF pos = event->position();
+  const double delta = event->angleDelta().y();
+#elif QT_VERSION >= QT_VERSION_CHECK(5, 0, 0)
+  const QPointF pos = event->posF();
+  const double delta = event->angleDelta().y();
+#else
+  const QPointF pos = event->pos();
+  const double delta = event->delta();
+#endif
+
+  /* Keep the point below the mouse cursor, one step of a usual mouse wheel is 120 */
+  const double zoom = max(1.0, min(view_zoom * pow(1.2, delta / 120.0), MAX_VIEW_ZOOM));
+  const double shift = 1.0 / view_zoom - 1.0 / zoom;
+  setView(zoom, view_origin + QPointF(pos.x() / width() * shift, pos.y() / height() * shift));
+  event->accept();
+}
+
+void GKSWidget::mousePressEvent(QMouseEvent *event)
+{
+  if (event->button() == Qt::LeftButton && view_zoom > 1.0 && !isLocatorInUse())
+    {
+      is_panning = true;
+      last_mouse_pos = mouse_position(event);
+      setCursor(Qt::ClosedHandCursor);
+    }
+}
+
+void GKSWidget::mouseMoveEvent(QMouseEvent *event)
+{
+  if (is_panning)
+    {
+      const QPointF pos = mouse_position(event);
+      const QPointF delta = pos - last_mouse_pos;
+      last_mouse_pos = pos;
+      setView(view_zoom, view_origin - QPointF(delta.x() / width() / view_zoom, delta.y() / height() / view_zoom));
+    }
+}
+
+void GKSWidget::mouseReleaseEvent(QMouseEvent *event)
+{
+  if (event->button() == Qt::LeftButton && is_panning)
+    {
+      is_panning = false;
+      unsetCursor();
+    }
+}
+
+void GKSWidget::mouseDoubleClickEvent(QMouseEvent *event)
+{
+  if (event->button() == Qt::LeftButton && !isLocatorInUse()) setView(1.0, QPointF(0.0, 0.0));
+}
+
 void GKSWidget::keyPressEvent(QKeyEvent *event)
 {
+  p = widget_state_list;
+
   double mwidth, mheight;
   int width, height;
 
@@ -180,7 +320,6 @@ void GKSWidget::keyPressEvent(QKeyEvent *event)
       if (y > height - p->height) y = 52;
 
       QMainWindow *window = new QMainWindow(this);
-      p = widget_state_list;
       window_number++;
       window->setWindowTitle(tr("GKS QtTerm ") + QString::number(window_number));
       window->setFixedSize(QSize(p->width, p->height));

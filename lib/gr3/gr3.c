@@ -899,6 +899,9 @@ GR3API int gr3_createmesh_nocopy(int *mesh, int n, float *vertices, float *norma
   gr3_getfirstfreemesh(mesh);
 
   context_struct_.mesh_list_[*mesh].data.number_of_vertices = n;
+  /* the slot may have been used by an indexed mesh before */
+  context_struct_.mesh_list_[*mesh].data.number_of_indices = 0;
+  context_struct_.mesh_list_[*mesh].data.indices = NULL;
   context_struct_.mesh_list_[*mesh].data.vertices_fp = NULL;
   gr3_meshaddreference_(*mesh);
   context_struct_.mesh_list_[*mesh].data.type = kMTNormalMesh;
