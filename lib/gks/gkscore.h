@@ -119,6 +119,7 @@ extern "C" {
 #define SAMPLE_LOCATOR 210
 #define SET_CLIP_REGION 211
 #define SET_CLIP_SECTOR 212
+#define SELECT_WINDOW 213
 
 #define BEGIN_SELECTION 250
 #define END_SELECTION 251
@@ -209,6 +210,8 @@ typedef struct
   void *ptr;
   double vp[4];
   char *name;
+  double initial_vp[4];
+  struct gks_list *window_vps; /* viewports of the windows which are currently not selected */
 } ws_list_t;
 
 typedef struct
@@ -254,6 +257,13 @@ typedef struct
   int status;
 } gks_locator_t;
 
+typedef struct gks_memory
+{
+  unsigned char *data;
+  size_t size, capacity;
+  void (*write)(struct gks_memory *memory, const void *buf, size_t count);
+} gks_memory_t;
+
 int gks_open_font(void);
 void gks_lookup_font(int fd, int version, int font, int chr, stroke_data_t *buffer);
 void gks_close_font(int fd);
@@ -282,6 +292,8 @@ void gks_inq_pattern_array(int index, int *pa);
 void gks_set_pattern_array(int index, int *pa);
 void gks_inq_rgb(int index, double *red, double *green, double *blue);
 void gks_set_rgb(int index, double red, double green, double blue);
+void gks_save_color_table(double *table);
+void gks_restore_color_table(const double *table);
 void gks_inq_pixel(int index, int *pixel);
 void gks_set_pixel(int index, int pixel);
 void gks_fit_ws_viewport(double *viewport, double xmax, double ymax, double margin);
@@ -417,6 +429,11 @@ int gks_open_file(const char *path, const char *mode);
 int gks_read_file(int fd, void *buf, int count);
 int gks_write_file(int fd, void *buf, int count);
 int gks_close_file(int fd);
+
+int gks_is_memory_path(const char *path);
+char *gks_open_memory(void);
+gks_memory_t *gks_get_memory(void);
+void gks_free_memory(void);
 
 int gks_ft_init(void);
 int *gks_ft_render(int *x, int *y, int *width, int *height, gks_state_list_t *gkss, const char *text, int length);

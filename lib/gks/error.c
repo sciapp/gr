@@ -281,6 +281,9 @@ const char *gks_function_name(int routine)
     case 212:
       name = "SET_CLIP_SECTOR";
       break;
+    case 213:
+      name = "SELECT_WINDOW";
+      break;
     case 250:
       name = "BEGIN_SELECTION";
       break;

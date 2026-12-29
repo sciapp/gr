@@ -1258,6 +1258,19 @@ static void drawFormula(formula_t *formula, double Height, double scale)
                  txt_h, formula->font, formula->prec);
 }
 
+/* Check whether `s`, the text following a backslash, is an escape sequence or command known to `getToken` */
+static bool isCommand(const char *s)
+{
+  int i;
+
+  if (*s != '\0' && strchr("\\^_+-/*{} ()n", *s) != NULL) return true;
+  if (strncmp(s, "sub", 3) == 0 || strncmp(s, "over", 4) == 0 || strncmp(s, "underline", 9) == 0) return true;
+  for (i = 0; i < GREEK_COUNT; i++)
+    if (strncmp(s, greek[i], strlen(greek[i])) == 0) return true;
+
+  return false;
+}
+
 static char *pre_parse_escape(const char *string)
 {
   const char *c;
@@ -1275,11 +1288,18 @@ static char *pre_parse_escape(const char *string)
         {
           ec[1] = '\\';
           c++;
+          ec++;
         }
       else if (c[0] == '\\' && c[1] == ' ')
         {
           ec[0] = ' ';
           c++;
+        }
+      else if (c[0] == '\\' && !isCommand(c + 1))
+        {
+          /* not a known command, escape the backslash so that the text is drawn as it is */
+          ec[1] = '\\';
+          ec++;
         }
       else if (c[0] == ' ' && (c[1] == '+' || c[1] == '-' || c[1] == '/' || c[1] == '*' || c[1] == '^' || c[1] == '_' ||
                                c[1] == '(' || c[1] == ')' || c[1] == '{' || c[1] == '}'))

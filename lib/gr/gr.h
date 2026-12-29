@@ -53,6 +53,41 @@ typedef enum
 
 #define GR_DEFAULT_MATH_FONT 232
 
+#define GR_FONT_TIMES_ROMAN 101
+#define GR_FONT_TIMES_ITALIC 102
+#define GR_FONT_TIMES_BOLD 103
+#define GR_FONT_TIMES_BOLDITALIC 104
+#define GR_FONT_HELVETICA 105
+#define GR_FONT_HELVETICA_OBLIQUE 106
+#define GR_FONT_HELVETICA_BOLD 107
+#define GR_FONT_HELVETICA_BOLDOBLIQUE 108
+#define GR_FONT_COURIER 109
+#define GR_FONT_COURIER_OBLIQUE 110
+#define GR_FONT_COURIER_BOLD 111
+#define GR_FONT_COURIER_BOLDOBLIQUE 112
+#define GR_FONT_SYMBOL 113
+#define GR_FONT_BOOKMAN_LIGHT 114
+#define GR_FONT_BOOKMAN_LIGHTITALIC 115
+#define GR_FONT_BOOKMAN_DEMI 116
+#define GR_FONT_BOOKMAN_DEMIITALIC 117
+#define GR_FONT_NEWCENTURYSCHLBK_ROMAN 118
+#define GR_FONT_NEWCENTURYSCHLBK_ITALIC 119
+#define GR_FONT_NEWCENTURYSCHLBK_BOLD 120
+#define GR_FONT_NEWCENTURYSCHLBK_BOLDITALIC 121
+#define GR_FONT_AVANTGARDE_BOOK 122
+#define GR_FONT_AVANTGARDE_BOOKOBLIQUE 123
+#define GR_FONT_AVANTGARDE_DEMI 124
+#define GR_FONT_AVANTGARDE_DEMIOBLIQUE 125
+#define GR_FONT_PALATINO_ROMAN 126
+#define GR_FONT_PALATINO_ITALIC 127
+#define GR_FONT_PALATINO_BOLD 128
+#define GR_FONT_PALATINO_BOLDITALIC 129
+#define GR_FONT_ZAPFCHANCERY_MEDIUMITALIC 130
+#define GR_FONT_ZAPFDINGBATS 131
+#define GR_FONT_COMPUTERMODERN 232
+#define GR_FONT_DEJAVUSANS 233
+#define GR_FONT_STIXTWOMATH 234
+
 #define GR_COLORMAP_DEFAULT 0
 #define GR_COLORMAP_TEMPERATURE 1
 #define GR_COLORMAP_GRAYSCALE 2
@@ -299,6 +334,7 @@ DLLEXPORT void gr_deactivatews(int);
 DLLEXPORT void gr_configurews(void);
 DLLEXPORT void gr_clearws(void);
 DLLEXPORT void gr_updatews(void);
+DLLEXPORT void gr_selectwindow(int);
 DLLEXPORT void gr_polyline(int, double *, double *);
 DLLEXPORT void gr_polymarker(int, double *, double *);
 DLLEXPORT void gr_text(double, double, const char *);
@@ -542,6 +578,8 @@ DLLEXPORT void gr_inqcolorlimits(double *, double *);
 DLLEXPORT void gr_setmetadata(const char *);
 DLLEXPORT char *gr_getmetadata(const char *);
 DLLEXPORT char *gr_getmetadatafromstream(FILE *fp);
+DLLEXPORT void gr_inqwsmemory(const unsigned char **data, size_t *size);
+DLLEXPORT void gr_freewsmemory(void);
 
 #ifdef __cplusplus
 }

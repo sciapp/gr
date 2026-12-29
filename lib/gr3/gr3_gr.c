@@ -510,17 +510,17 @@ GR3API int gr3_createsurfacemesh(int *mesh, int nx, int ny, float *px, float *py
               float a[3];
               float b[3];
 
-              if (i == 0 || is_nan(v[0 - dirx]) || is_nan(v[1 - dirx]) || is_nan(v[2 - dirx]))
-                {
-                  a[0] = v[dirx + 0] - v[0];
-                  a[1] = v[dirx + 1] - v[1];
-                  a[2] = v[dirx + 2] - v[2];
-                }
-              else if (i == nx - 1)
+              if (i == nx - 1)
                 {
                   a[0] = v[0] - v[0 - dirx];
                   a[1] = v[1] - v[1 - dirx];
                   a[2] = v[2] - v[2 - dirx];
+                }
+              else if (i == 0 || is_nan(v[0 - dirx]) || is_nan(v[1 - dirx]) || is_nan(v[2 - dirx]))
+                {
+                  a[0] = v[dirx + 0] - v[0];
+                  a[1] = v[dirx + 1] - v[1];
+                  a[2] = v[dirx + 2] - v[2];
                 }
               else
                 {
@@ -529,17 +529,17 @@ GR3API int gr3_createsurfacemesh(int *mesh, int nx, int ny, float *px, float *py
                   a[2] = (v[dirx + 2] - v[2 - dirx]) * 0.5;
                 }
 
-              if (j == 0 || is_nan(v[0 - diry]) || is_nan(v[1 - diry]) || is_nan(v[2 - diry]))
-                {
-                  b[0] = v[diry + 0] - v[0];
-                  b[1] = v[diry + 1] - v[1];
-                  b[2] = v[diry + 2] - v[2];
-                }
-              else if (j == ny - 1)
+              if (j == ny - 1)
                 {
                   b[0] = v[0] - v[0 - diry];
                   b[1] = v[1] - v[1 - diry];
                   b[2] = v[2] - v[2 - diry];
+                }
+              else if (j == 0 || is_nan(v[0 - diry]) || is_nan(v[1 - diry]) || is_nan(v[2 - diry]))
+                {
+                  b[0] = v[diry + 0] - v[0];
+                  b[1] = v[diry + 1] - v[1];
+                  b[2] = v[diry + 2] - v[2];
                 }
               else
                 {
