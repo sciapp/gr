@@ -182,6 +182,15 @@ static void init_norm_xform()
     }
 }
 
+static void set_nominal_size(void)
+{
+  p->nominal_size = min(p->width, p->height) / 500.0;
+  if (gkss->nominal_size > 0)
+    p->nominal_size *= gkss->nominal_size;
+  else if (gkss->nominal_size < 0) /* absolute size in points, or in pixels if the resolution is unknown */
+    p->nominal_size = -gkss->nominal_size * (p->dpi > 0 ? p->dpi / 72.0 : 1);
+}
+
 static void set_xform()
 {
   p->a = p->width / (p->window[1] - p->window[0]);
@@ -1444,8 +1453,7 @@ void gks_aggplugin(int fctid, int dx, int dy, int dimx, int *i_arr, int len_f_ar
       p->viewport[0] = p->viewport[2] = 0;
       p->viewport[1] = (double)p->width * p->mw / p->w;
       p->viewport[3] = (double)p->height * p->mh / p->h;
-      p->nominal_size = min(p->width, p->height) / 500.0;
-      if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+      set_nominal_size();
 
       init_colors();
       open_page();
@@ -1594,8 +1602,7 @@ void gks_aggplugin(int fctid, int dx, int dy, int dimx, int *i_arr, int len_f_ar
 
           p->width = (int)(p->viewport[1] * p->w / p->mw);
           p->height = (int)(p->viewport[3] * p->h / p->mh);
-          p->nominal_size = min(p->width, p->height) / 500.0;
-          if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+          set_nominal_size();
 
           close_page();
           open_page();
@@ -1603,8 +1610,7 @@ void gks_aggplugin(int fctid, int dx, int dy, int dimx, int *i_arr, int len_f_ar
       break;
 
     case 109:
-      p->nominal_size = min(p->width, p->height) / 500.0;
-      if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+      set_nominal_size();
       break;
 
     case 203:

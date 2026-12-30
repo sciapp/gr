@@ -1927,7 +1927,10 @@ static void resize_window(void)
       p->mheight = (double)p->height / p->device_dpi_y * 0.0254;
     }
   p->nominal_size = min(p->width, p->height) / 500.0;
-  if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+  if (gkss->nominal_size > 0)
+    p->nominal_size *= gkss->nominal_size;
+  else if (gkss->nominal_size < 0)
+    p->nominal_size = -gkss->nominal_size;
 
 #ifndef QT_PLUGIN_USED_AS_PLUGIN_CODE
   if (p->pixmap)
@@ -1978,7 +1981,10 @@ static void set_xform(void)
   p->d = y + p->window[2] * p->c;
 
   p->nominal_size = min(p->width, p->height) / 500.0;
-  if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+  if (gkss->nominal_size > 0)
+    p->nominal_size *= gkss->nominal_size;
+  else if (gkss->nominal_size < 0)
+    p->nominal_size = -gkss->nominal_size;
 }
 
 static void seg_xform(double *x, double *y)
@@ -3247,7 +3253,10 @@ static void memory_plugin_dl_render(int fctid, int dx, int dy, int dimx, int *ia
       break;
     case 109:
       p->nominal_size = min(p->width, p->height) / 500.0;
-      if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+      if (gkss->nominal_size > 0)
+        p->nominal_size *= gkss->nominal_size;
+      else if (gkss->nominal_size < 0)
+        p->nominal_size = -gkss->nominal_size;
       break;
     }
   if (p->memory_plugin_initialised)
@@ -3443,7 +3452,10 @@ static void qt_dl_render(int fctid, int dx, int dy, int dimx, int *ia, int lr1, 
 
     case 109:
       p->nominal_size = min(p->width, p->height) / 500.0;
-      if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+      if (gkss->nominal_size > 0)
+        p->nominal_size *= gkss->nominal_size;
+      else if (gkss->nominal_size < 0)
+        p->nominal_size = -gkss->nominal_size;
       break;
 
     case 203:
@@ -3779,7 +3791,10 @@ static void update_metrics(const QPaintDevice *device)
   p->mwidth = (double)p->width / p->device_dpi_x * 0.0254;
   p->mheight = (double)p->height / p->device_dpi_y * 0.0254;
   p->nominal_size = min(p->width, p->height) / 500.0;
-  if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+  if (gkss->nominal_size > 0)
+    p->nominal_size *= gkss->nominal_size;
+  else if (gkss->nominal_size < 0)
+    p->nominal_size = -gkss->nominal_size;
 }
 
 static int get_paint_device(void)

@@ -990,7 +990,10 @@ static void set_xform(void)
   p->height = nint(p->c * (p->window[3] - p->window[2]));
 
   p->nominal_size = min(p->width, p->height) / 500.0;
-  if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+  if (gkss->nominal_size > 0)
+    p->nominal_size *= gkss->nominal_size;
+  else if (gkss->nominal_size < 0)
+    p->nominal_size = -gkss->nominal_size;
 }
 
 static void seg_xform(double *x, double *y)
@@ -1078,7 +1081,10 @@ static void open_ws(int fd, int wstype)
   p->viewport[1] = p->viewport[3] = 0.1984;
   p->width = p->height = 558;
   p->nominal_size = min(p->width, p->height) / 500.0;
-  if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+  if (gkss->nominal_size > 0)
+    p->nominal_size *= gkss->nominal_size;
+  else if (gkss->nominal_size < 0)
+    p->nominal_size = -gkss->nominal_size;
 
   p->alpha = 0xff;
   p->empty = 1;
@@ -2420,7 +2426,10 @@ void gks_drv_pdf(int fctid, int dx, int dy, int dimx, int *ia, int lr1, double *
     case 109:
       /* set nominal size */
       p->nominal_size = min(p->width, p->height) / 500.0;
-      if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+      if (gkss->nominal_size > 0)
+        p->nominal_size *= gkss->nominal_size;
+      else if (gkss->nominal_size < 0)
+        p->nominal_size = -gkss->nominal_size;
       break;
 
     case 203:
