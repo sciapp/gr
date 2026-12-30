@@ -393,6 +393,15 @@ static void seg_xform_rel(double *x, double *y)
   *x = xx;
 }
 
+static void set_nominal_size(void)
+{
+  p->nominal_size = min(p->width, p->height) / 500.0;
+  if (gkss->nominal_size > 0)
+    p->nominal_size *= gkss->nominal_size;
+  else if (gkss->nominal_size < 0) /* absolute size in points, or in pixels if the resolution is unknown */
+    p->nominal_size = -gkss->nominal_size * (p->dpi > 0 ? p->dpi / 72.0 : 1);
+}
+
 static void resize(int width, int height)
 {
   p->width = width;
@@ -2547,8 +2556,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
           p->h = 4650;
           p->dpi = 600;
           resize(2400, 2400);
-          p->nominal_size = 2400 / 500.0;
-          if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+          set_nominal_size();
         }
       else if (p->wtype == 143)
         {
@@ -2608,8 +2616,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
           p->mw = p->w * 2.54 / 100 / p->dpi;
           p->mh = p->h * 2.54 / 100 / p->dpi;
           resize(width, height);
-          p->nominal_size = min(p->width, p->height) / 500.0;
-          if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+          set_nominal_size();
         }
       else if (p->wtype == 150)
         {
@@ -2619,8 +2626,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
           p->h = 420;
           p->dpi = 100;
           resize(400, 400);
-          p->nominal_size = 400 / 500.0;
-          if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+          set_nominal_size();
         }
 #ifndef _WIN32
       else if (p->wtype >= 151 && p->wtype <= 153)
@@ -2632,8 +2638,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
           p->dpi = 100;
           p->width = p->height = -1;
           resizeToTermSize();
-          p->nominal_size = min(p->width, p->height) / 500.0;
-          if (gkss->nominal_size > 0) p->nominal_size = gkss->nominal_size;
+          set_nominal_size();
         }
 #endif
       else
@@ -2644,8 +2649,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
           p->h = 768;
           p->dpi = 100;
           resize(500, 500);
-          p->nominal_size = 1;
-          if (gkss->nominal_size > 0) p->nominal_size = gkss->nominal_size;
+          set_nominal_size();
         }
 
       p->max_points = MAX_POINTS;
@@ -2929,8 +2933,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
                   p->width -= p->width % 2;
                   p->height -= p->height % 2;
                 }
-              p->nominal_size = min(p->width, p->height) / 500.0;
-              if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+              set_nominal_size();
             }
           resizeToTermSize();
           close_page();
@@ -2944,8 +2947,7 @@ void gks_cairoplugin(int fctid, int dx, int dy, int dimx, int *ia, int lr1, doub
       break;
 
     case 109:
-      p->nominal_size = min(p->width, p->height) / 500.0;
-      if (gkss->nominal_size > 0) p->nominal_size *= gkss->nominal_size;
+      set_nominal_size();
       break;
 
     case 203:
