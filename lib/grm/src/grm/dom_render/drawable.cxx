@@ -1,5 +1,6 @@
 #include "grm/dom_render/drawable.hxx"
 #include "gr.h"
+#include "grm/gr_state_guard_int.hxx"
 #include "grm/dom_render/render.hxx"
 #include "grm/dom_render/process_attributes.hxx"
 
@@ -15,14 +16,13 @@ Drawable::Drawable(
 void Drawable::draw()
 {
   gr_selectcontext(gr_context_id);
-  gr_savestate();
+  GrStateGuard gr_state_guard;
   bool old_state;
   GRM::Render::getAutoUpdate(&old_state);
   GRM::Render::setAutoUpdate(false);
   processAttributes(element);
   drawFunction(element, context);
   GRM::Render::setAutoUpdate(old_state);
-  gr_restorestate();
 }
 
 const std::shared_ptr<GRM::Element> &Drawable::getElement() const

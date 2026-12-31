@@ -36,6 +36,7 @@
 #include "gr.h"
 #include "gr3.h"
 #include "grm/layout.hxx"
+#include "grm/gr_state_guard_int.hxx"
 #include "grm/plot_int.h"
 #include "grm/utilcpp_int.hxx"
 #include "grm/dom_render/manage_z_index.hxx"
@@ -135,6 +136,56 @@ const GRM::GroupMask *GRM::getGroupMask()
 
 /* ~~~~~~~~~~~~~~~~~~~~~~~~~ render functions ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
 
+/*!
+ * Reset the static render state if a render function is left by an exception. Otherwise, the remaining drawables and
+ * contexts of the failed plot would be part of the next plot.
+ */
+class RenderCleanupGuard
+{
+public:
+  RenderCleanupGuard() : old_automatic_update_(automatic_update), old_redraw_ws_(redraw_ws) {}
+  ~RenderCleanupGuard()
+  {
+    if (dismissed_) return;
+    z_queue = {};
+    z_queue_is_being_rendered = false;
+    parent_to_context.clear();
+    gr_context_id_manager.markAllIdsAsUnused();
+    gr_unselectcontext();
+    if (bounding_boxes) gr_cancelbboxcallback();
+    previous_scatter_marker_type = plot_scatter_markertypes;
+    previous_line_marker_type = plot_scatter_markertypes;
+    redraw_ws = old_redraw_ws_;
+    automatic_update = false;
+    try
+      {
+        global_root->setAttribute("_modified", false);
+      }
+    catch (...)
+      {
+      }
+    automatic_update = old_automatic_update_;
+  }
+  RenderCleanupGuard(const RenderCleanupGuard &) = delete;
+  RenderCleanupGuard &operator=(const RenderCleanupGuard &) = delete;
+  void dismiss() { dismissed_ = true; }
+
+private:
+  bool old_automatic_update_, old_redraw_ws_, dismissed_ = false;
+};
+
+/*!
+ * Save the current z-index and restore it at the end of the scope, even if the scope is left by an exception.
+ */
+class ZIndexGuard
+{
+public:
+  ZIndexGuard() { z_index_manager.saveState(); }
+  ~ZIndexGuard() { z_index_manager.restoreState(); }
+  ZIndexGuard(const ZIndexGuard &) = delete;
+  ZIndexGuard &operator=(const ZIndexGuard &) = delete;
+};
+
 static void renderHelper(const std::shared_ptr<GRM::Element> &element, const std::shared_ptr<GRM::Context> &context)
 {
   /*!
@@ -145,8 +196,8 @@ static void renderHelper(const std::shared_ptr<GRM::Element> &element, const std
    * \param[in] element A GRM::Element
    * \param[in] context A GRM::Context
    */
-  gr_savestate();
-  z_index_manager.saveState();
+  GrStateGuard gr_state_guard;
+  ZIndexGuard z_index_guard;
 
   processElement(element, context);
   // needed for 3d cases to make sure gr_inqvpsize returns the correct width and height
@@ -172,9 +223,6 @@ static void renderHelper(const std::shared_ptr<GRM::Element> &element, const std
           renderHelper(child, context);
         }
     }
-
-  z_index_manager.restoreState();
-  gr_restorestate();
 }
 
 static void missingBboxCalculator(const std::shared_ptr<GRM::Element> &element,
@@ -276,7 +324,7 @@ static void renderZQueue(const std::shared_ptr<GRM::Context> &context)
 {
   z_queue_is_being_rendered = true;
 
-  gr_savestate();
+  GrStateGuard gr_state_guard;
   for (; !z_queue.empty(); z_queue.pop())
     {
       const auto &drawable = z_queue.top();
@@ -314,7 +362,6 @@ static void renderZQueue(const std::shared_ptr<GRM::Context> &context)
   gr_context_id_manager.markAllIdsAsUnused();
   parent_to_context = {};
   gr_unselectcontext();
-  gr_restorestate();
   z_queue_is_being_rendered = false;
 }
 
@@ -489,7 +536,9 @@ void GRM::Render::render()
   if (root->hasChildNodes())
     {
       auto old_state = automatic_update;
-      active_figure = this->firstChildElement()->querySelectorsAll("[active=1]")[0];
+      active_figure = this->firstChildElement()->querySelectors("[active=1]");
+      if (active_figure == nullptr) return;
+      RenderCleanupGuard cleanup_guard;
       const unsigned int indent = 2;
 
       redraw_ws = true;
@@ -535,11 +584,15 @@ void GRM::Render::render()
       // reset marker types
       previous_scatter_marker_type = plot_scatter_markertypes;
       previous_line_marker_type = plot_scatter_markertypes;
+      cleanup_guard.dismiss();
     }
 }
 
 void GRM::Render::processTree()
 {
+  if (active_figure == nullptr) return;
+
+  RenderCleanupGuard cleanup_guard;
   if (global_root->querySelectors("[_highlighted=\"1\"]"))
     highlighted_attr_exist = true;
   else
@@ -550,6 +603,7 @@ void GRM::Render::processTree()
   renderHelper(global_root, this->context);
   renderZQueue(this->context);
   global_root->setAttribute("_modified", false); // reset the modified flag, cause all updates are made
+  cleanup_guard.dismiss();
 }
 
 static void highlightHelper(const std::shared_ptr<GRM::Element> &element, const std::shared_ptr<GRM::Context> &context)
@@ -620,6 +674,7 @@ void GRM::Render::renderMaskHighlight(std::shared_ptr<GRM::Element> highlighted_
 void GRM::Render::finalize()
 {
   gr_context_id_manager.destroyGRContexts();
+  active_figure = nullptr;
 }
 
 std::shared_ptr<GRM::Render> GRM::Render::createRender()
@@ -1864,6 +1919,9 @@ void GRM::Render::setPreviousLineMarkerType(int *previous_type)
 
 std::shared_ptr<GRM::Element> GRM::Render::getActiveFigure()
 {
+  /* `grm_plot` replaces the figure element. If the plot fails, the previous figure is not part of the tree any more and
+   * its data is already deleted. */
+  if (active_figure != nullptr && active_figure->parentElement() == nullptr) return nullptr;
   return active_figure;
 }
 

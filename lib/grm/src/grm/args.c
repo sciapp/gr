@@ -443,6 +443,8 @@ size_t argparseCalculateNeededBufferSize(const char *format, int apply_padding)
 
   needed_size = 0;
   is_array = 0;
+  /* A leading default array length does not store anything itself (`nC` is parsed as `ns`) */
+  while (*format == 'n') ++format;
   if (argparse_format_has_array_terminator[(unsigned char)*format])
     {
       /* Add size for a NULL pointer terminator in the buffer itself because it will be converted to an array buffer

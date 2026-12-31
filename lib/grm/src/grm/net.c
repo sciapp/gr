@@ -347,6 +347,9 @@ grm_error_t receiverRecvForCustom(NetHandle *handle)
   memwriterClear(handle->sender_receiver.receiver.memwriter);
   if ((error = memwriterPuts(handle->sender_receiver.receiver.memwriter, recv_buf)) != GRM_ERROR_NONE) return error;
   handle->sender_receiver.receiver.message_size = memwriterSize(handle->sender_receiver.receiver.memwriter);
+  /* `grm_recv` erases the message **and** its terminator (like it is stored by `receiverRecvForSocket`), so the
+   * terminator must be part of the buffer content */
+  error = memwriterPutc(handle->sender_receiver.receiver.memwriter, '\0');
 
   return error;
 }
@@ -760,7 +763,7 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
   char format_string[SEND_REF_FORMAT_MAX_LENGTH];
   grm_error_t error = GRM_ERROR_NONE;
 
-  if (toJsonStructNestedLevel() == 0) grm_send(handle, "o(");
+  if (toJsonStructNestedLevel() == 0 && !grm_send(handle, "o(")) return 0;
   if (strchr("soO", format) == NULL)
     {
       /* handle general cases (values and arrays) */
@@ -769,13 +772,12 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
           if (current_args_array == NULL)
             {
               snprintf(format_string, SEND_REF_FORMAT_MAX_LENGTH, "%s:%c,", key, format);
-              error = grm_send_buf(handle, format_string, ref, 1);
+              if (!grm_send_buf(handle, format_string, ref, 1)) error = GRM_ERROR_NETWORK_SEND;
             }
           else
             {
               snprintf(format_string, SEND_REF_FORMAT_MAX_LENGTH, "%c", format);
-              /* TODO: add error return value to `grm_args_push_arg` (?) */
-              grm_args_push_buf(current_args, key, format_string, ref, 1);
+              if (!grm_args_push_buf(current_args, key, format_string, ref, 1)) error = GRM_ERROR_MALLOC;
             }
         }
       else
@@ -783,12 +785,12 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
           if (current_args_array == NULL)
             {
               snprintf(format_string, SEND_REF_FORMAT_MAX_LENGTH, "%s:n%c,", key, format);
-              error = grm_send(handle, format_string, len, ref);
+              if (!grm_send(handle, format_string, len, ref)) error = GRM_ERROR_NETWORK_SEND;
             }
           else
             {
               snprintf(format_string, SEND_REF_FORMAT_MAX_LENGTH, "n%c", format);
-              grm_args_push(current_args, key, format_string, len, ref);
+              if (!grm_args_push(current_args, key, format_string, len, ref)) error = GRM_ERROR_MALLOC;
             }
         }
     }
@@ -804,11 +806,11 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
           if (current_args_array == NULL)
             {
               snprintf(format_string, SEND_REF_FORMAT_MAX_LENGTH, "%s:s,", key);
-              error = grm_send(handle, format_string, ref);
+              if (!grm_send(handle, format_string, ref)) error = GRM_ERROR_NETWORK_SEND;
             }
           else
             {
-              grm_args_push(current_args, key, "s", ref);
+              if (!grm_args_push(current_args, key, "s", ref)) error = GRM_ERROR_MALLOC;
             }
           break;
         case 'o':
@@ -817,7 +819,7 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
               if (current_args_array == NULL)
                 {
                   snprintf(format_string, SEND_REF_FORMAT_MAX_LENGTH, "%s:o(,", key);
-                  grm_send(handle, format_string);
+                  if (!grm_send(handle, format_string)) error = GRM_ERROR_NETWORK_SEND;
                 }
               else
                 {
@@ -853,13 +855,13 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
             {
               if (current_args_array == NULL)
                 {
-                  grm_send(handle, ")");
+                  if (!grm_send(handle, ")")) error = GRM_ERROR_NETWORK_SEND;
                 }
               else
                 {
                   grm_args_t *previous_args = argsReflistPop(args_stack);
                   tmp_key = stringListPop(key_stack);
-                  grm_args_push(previous_args, tmp_key, "a", current_args);
+                  if (!grm_args_push(previous_args, tmp_key, "a", current_args)) error = GRM_ERROR_MALLOC;
                   current_args = previous_args;
                   if (argsReflistEmpty(args_stack))
                     {
@@ -946,7 +948,8 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
               if (args_array_stack != NULL)
                 {
                   current_args = argsReflistPop(args_stack);
-                  grm_args_push(current_args, tmp_key, "nA", current_args_array->size, current_args_array->buf);
+                  if (!grm_args_push(current_args, tmp_key, "nA", current_args_array->size, current_args_array->buf))
+                    error = GRM_ERROR_MALLOC;
                   dynamicArgsArrayDelete(current_args_array);
                   current_args_array = dynamicArgsArrayReflistPop(args_array_stack);
                   if (dynamicArgsArrayReflistEmpty(args_array_stack))
@@ -958,7 +961,8 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
               else
                 {
                   snprintf(format_string, SEND_REF_FORMAT_MAX_LENGTH, "%s:nA,", tmp_key);
-                  grm_send(handle, format_string, current_args_array->size, current_args_array->buf);
+                  if (!grm_send(handle, format_string, current_args_array->size, current_args_array->buf))
+                    error = GRM_ERROR_NETWORK_SEND;
                   dynamicArgsArrayDeleteWithElements(current_args_array);
                   current_args_array = NULL;
                   current_args = NULL;
@@ -971,7 +975,7 @@ int grm_send_ref(const void *p, const char *key, char format, const void *ref, i
             }
           break;
         case '\0':
-          grm_send(handle, ")");
+          if (!grm_send(handle, ")")) error = GRM_ERROR_NETWORK_SEND;
           break;
         default:
           break;

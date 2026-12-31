@@ -29,7 +29,7 @@ void visualize(grm_element_t **elements, int nelems)
 
 void test_grid(void)
 {
-  int i, nelems = 6;
+  int i, nelems = 7;
 
   grm_grid_t *grid1;
   grm_grid_new(1, 1, &grid1);
@@ -79,9 +79,10 @@ void test_grid(void)
 
   grm_grid_t *grid2;
   grm_grid_new(2, 1, &grid2);
-  grm_grid_set_element_slice(0, 1, 0, 1, elements[3], grid2);
-  grm_grid_set_element_slice(1, 2, 0, 1, elements[4], grid2);
-  grm_grid_set_element_slice(0, 2, 2, 3, grid2, grid1);
+  /* A grid owns its elements, so do not reuse elements which are already part of `grid1` */
+  grm_grid_set_element_slice(0, 1, 0, 1, elements[5], grid2);
+  grm_grid_set_element_slice(1, 2, 0, 1, elements[6], grid2);
+  grm_grid_set_element_slice(0, 2, 2, 3, (grm_element_t *)grid2, grid1);
 
   grm_grid_finalize(grid1);
 
@@ -182,11 +183,11 @@ void test_grid_with_grm_args(void)
         {
           grm_args_push(subplots[i], "row", "ii", 0, (i - 1) / 2);
           grm_args_push(subplots[i], "col", "ii", 1, (i - 1) % 2);
-          grm_args_push(subplots[i], "colspan", "i", 2);
+          grm_args_push(subplots[i], "col_span", "i", 2);
         }
       if (i == 3)
         {
-          grm_args_push(subplots[i], "colspan", "ii", 2, 2);
+          grm_args_push(subplots[i], "col_span", "ii", 2, 2);
         }
     }
 
@@ -247,8 +248,8 @@ void test_grid_with_grm_args_and_width_parameters(void)
       grm_args_push(subplots[i + 3], "col", "i", 2 + i / 2);
     }
 
-  grm_args_push(subplots[2], "colspan", "i", 2);
-  grm_args_push(subplots[5], "rowspan", "i", 2);
+  grm_args_push(subplots[2], "col_span", "i", 2);
+  grm_args_push(subplots[5], "row_span", "i", 2);
 
   args = grm_args_new();
   grm_args_push(args, "subplots", "nA", 6, subplots);
@@ -275,10 +276,10 @@ void test_grid_with_grm_args_and_width_parameters(void)
     {
       grm_args_push(subplots[i + 3], "row", "ii", 0, i % 2);
       grm_args_push(subplots[i + 3], "col", "ii", 2, i / 2);
-      grm_args_push(subplots[i + 3], "colspan", "i", 2);
+      grm_args_push(subplots[i + 3], "col_span", "i", 2);
       if (i == 2)
         {
-          grm_args_push(subplots[i + 3], "rowspan", "ii", 2, 2);
+          grm_args_push(subplots[i + 3], "row_span", "ii", 2, 2);
         }
     }
 
@@ -298,11 +299,11 @@ void test_grid_with_grm_args_and_width_parameters(void)
 
 int main(void)
 {
-  /* test_grid(); */
-  /* test_grid_with_grm(); */
-  /* test_grid_with_grm_args(); */
+  test_grid();
+  test_grid_with_grm();
+  test_grid_with_grm_args();
   test_grid_with_grm_args_and_width_parameters();
-  /* grm_finalize(); */
+  grm_finalize();
 
   return 0;
 }

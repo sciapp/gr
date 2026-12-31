@@ -554,6 +554,8 @@ void markerHelper(const std::shared_ptr<GRM::Element> &element, const std::share
                   const std::string &str);
 void lineHelper(const std::shared_ptr<GRM::Element> &element, const std::shared_ptr<GRM::Context> &context,
                 const std::string &str);
+void widenEmptyRange(double &min, double &max, bool is_log);
+
 bool getLimitsForColorbar(const std::shared_ptr<GRM::Element> &element, double &c_min, double &c_max);
 double findMaxStep(unsigned int n, std::vector<double> x);
 void extendErrorBars(const std::shared_ptr<GRM::Element> &element, const std::shared_ptr<GRM::Context> &context,

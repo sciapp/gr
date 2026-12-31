@@ -1,3 +1,4 @@
+#include <cmath>
 #include "grm/plot.h"
 #include <grm/dom_render/process_attributes.hxx>
 #include <grm/dom_render/process_elements.hxx>
@@ -3141,7 +3142,8 @@ void GRM::processLimits(const std::shared_ptr<GRM::Element> &element)
     {
       auto zmin = static_cast<double>(element->getAttribute("_z_lim_min"));
       auto zmax = static_cast<double>(element->getAttribute("_z_lim_max"));
-      if (zmax > 0)
+      // Some kinds have no z limits (e.g. isosurface), a logarithmic axis needs positive values
+      if (std::isfinite(zmin) && std::isfinite(zmax) && (!(scale & GR_OPTION_Z_LOG) || zmax > 0))
         {
           if (!(scale & GR_OPTION_Z_LOG))
             {

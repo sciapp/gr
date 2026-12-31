@@ -3,6 +3,7 @@
 #include <grm/layout.h>
 #include <grm/layout.hxx>
 #include <grm/layout_error.hxx>
+#include "exception_int.hxx"
 
 /* ######################### public implementation ################################################################## */
 
@@ -151,11 +152,16 @@ void grm_grid_delete(const grm_grid_t *a_grid)
 }
 
 void grm_grid_finalize(grm_grid_t *a_grid)
-{
-  Grid *grid = reinterpret_cast<Grid *>(a_grid);
+try
+  {
+    Grid *grid = reinterpret_cast<Grid *>(a_grid);
 
-  grid->finalizePlot();
-}
+    grid->finalizePlot();
+  }
+catch (...)
+  {
+    handleException("grm_grid_finalize");
+  }
 
 void grm_trim(grm_grid_t *a_grid)
 {

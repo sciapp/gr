@@ -287,6 +287,8 @@ static float gr3_transform_(float x, trans_t tx)
  *                      the z-coordinates
  * \param [in]  option  option for the surface mesh; the GR3_SURFACE
  *                      constants can be combined with bitwise or.
+ *
+ * If there is only one point in x- or y-direction, the mesh is valid but empty.
  */
 GR3API int gr3_createsurfacemesh(int *mesh, int nx, int ny, float *px, float *py, float *pz, int option)
 {
@@ -309,8 +311,15 @@ GR3API int gr3_createsurfacemesh(int *mesh, int nx, int ny, float *px, float *py
   int new_idx, skipped_quads, l;
   float linewidth_y = 0;
   float linewidth_x = 0;
+  /* A single row or column has no neighbors to calculate a gradient. The mesh does not contain any triangles then. */
+  const int has_gradient = (option & GR3_SURFACE_NORMALS) && nx > 1 && ny > 1;
 
   GR3_DO_INIT;
+
+  if (nx < 1 || ny < 1)
+    {
+      RETURN_ERROR(GR3_ERROR_INVALID_VALUE);
+    }
 
   gr_inqprojectiontype(&projection_type);
   gr_inqcolormapinds(&first_color, &last_color);
@@ -461,7 +470,7 @@ GR3API int gr3_createsurfacemesh(int *mesh, int nx, int ny, float *px, float *py
               zvalue = gr3_transform_(pz[k], tz);
             }
 
-          if (option & GR3_SURFACE_FLAT || !(option & GR3_SURFACE_NORMALS))
+          if (option & GR3_SURFACE_FLAT || !has_gradient)
             {
               n[0] = 0.0f;
               n[1] = 1.0f;
@@ -496,7 +505,7 @@ GR3API int gr3_createsurfacemesh(int *mesh, int nx, int ny, float *px, float *py
     }
 
   /* interpolate normals from the gradient */
-  if (option & GR3_SURFACE_NORMALS && !(option & GR3_SURFACE_FLAT))
+  if (has_gradient && !(option & GR3_SURFACE_FLAT))
     {
       int dirx = 3, diry = 3 * nx;
 
@@ -681,8 +690,10 @@ GR3API int gr3_createsurfacemesh(int *mesh, int nx, int ny, float *px, float *py
     }
   else
     {
-      result = gr3_createindexedmesh_nocopy(mesh, num_vertices, vertices, normals, colors,
-                                            num_indices - 6 * skipped_quads, indices);
+      num_indices -= 6 * skipped_quads;
+      /* Without indices, the vertices themselves would be drawn as triangles */
+      if (num_indices == 0) num_vertices = 0;
+      result = gr3_createindexedmesh_nocopy(mesh, num_vertices, vertices, normals, colors, num_indices, indices);
     }
   if (result != GR3_ERROR_NONE && result != GR3_ERROR_OPENGL_ERR)
     {
@@ -983,9 +994,9 @@ GR3API void gr3_isosurface(int nx, int ny, int nz, const float *data, float isov
 
   for (ix = 0; ix < nx; ix += 1)
     {
-      for (iy = 0; iy < nx; iy += 1)
+      for (iy = 0; iy < ny; iy += 1)
         {
-          for (iz = 0; iz < nx; iz += 1)
+          for (iz = 0; iz < nz; iz += 1)
             {
               int index = stride_x * ix + stride_y * iy + stride_z * iz;
               float value = data[index];
@@ -1003,9 +1014,9 @@ GR3API void gr3_isosurface(int nx, int ny, int nz, const float *data, float isov
 
   for (ix = 0; ix < nx; ix += 1)
     {
-      for (iy = 0; iy < nx; iy += 1)
+      for (iy = 0; iy < ny; iy += 1)
         {
-          for (iz = 0; iz < nx; iz += 1)
+          for (iz = 0; iz < nz; iz += 1)
             {
               int index = stride_x * ix + stride_y * iy + stride_z * iz;
               float value = data[index];

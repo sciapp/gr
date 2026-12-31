@@ -8,6 +8,8 @@
 #include <time.h>
 
 #include "args_int.h"
+#include "exception_int.hxx"
+#include "gr_state_guard_int.hxx"
 #include "interaction_int.h"
 #include "plot_int.h"
 #include "utilcpp_int.hxx"
@@ -1192,96 +1194,120 @@ int inputImpl(const grm_args_t *input_args)
 }
 
 int grm_input(const grm_args_t *input_args)
-{
-  /*
-   * reset_ranges:
-   * - `x`, `y`: mouse cursor position
-   * - `key`: Pressed key (as string)
-   * zoom:
-   * - `x`, `y`: start point
-   * - `angle_delta`: mouse wheel rotation angle in eighths of a degree, can be replaced by factor (double type)
-   * - `factor`: zoom factor, can be replaced by angle_delta (double type)
-   * box zoom:
-   * - `x1`, `y1`, `x2`, `y2`: coordinates of a box selection, (x1, y1) is the fixed corner
-   * - `keep_aspect_ratio`: if set to `1`, the aspect ratio of the gr window is preserved (defaults to `1`)
-   * pan:
-   * - `x`, `y`: start point
-   * - `x_shift`, `y_shift`: shift in x and y direction
-   * movable_xform:
-   * - `x_shift`, `y_shift`: shift in x and y direction
-   * - `disable_movable_trans`: disable movable transformation
-   * - `movable_state`: the status from grm_get_hover_mode
-   * - `clear_locked_state`: clear movable_obj_ref pointer
-   *
-   * All coordinates are expected to be given as workstation coordinates (integer type)
-   */
+try
+  {
+    /*
+     * reset_ranges:
+     * - `x`, `y`: mouse cursor position
+     * - `key`: Pressed key (as string)
+     * zoom:
+     * - `x`, `y`: start point
+     * - `angle_delta`: mouse wheel rotation angle in eighths of a degree, can be replaced by factor (double type)
+     * - `factor`: zoom factor, can be replaced by angle_delta (double type)
+     * box zoom:
+     * - `x1`, `y1`, `x2`, `y2`: coordinates of a box selection, (x1, y1) is the fixed corner
+     * - `keep_aspect_ratio`: if set to `1`, the aspect ratio of the gr window is preserved (defaults to `1`)
+     * pan:
+     * - `x`, `y`: start point
+     * - `x_shift`, `y_shift`: shift in x and y direction
+     * movable_xform:
+     * - `x_shift`, `y_shift`: shift in x and y direction
+     * - `disable_movable_trans`: disable movable transformation
+     * - `movable_state`: the status from grm_get_hover_mode
+     * - `clear_locked_state`: clear movable_obj_ref pointer
+     *
+     * All coordinates are expected to be given as workstation coordinates (integer type)
+     */
 
-  /* `input` modifies the tree but doesn't want to trigger a redraw, so we disable it here.
-   * This was only tested with `grplot`, perhaps it needs to be adjusted for other setups. */
-  const auto render = grm_get_render();
-  bool auto_update;
-  render->getAutoUpdate(&auto_update);
-  render->setAutoUpdate(false);
+    /* `input` modifies the tree but doesn't want to trigger a redraw, so we disable it here.
+     * This was only tested with `grplot`, perhaps it needs to be adjusted for other setups. */
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
+    const auto render = grm_get_render();
+    if (render->getActiveFigure() == nullptr) return 0; /* There is nothing to interact with */
+    bool auto_update;
+    render->getAutoUpdate(&auto_update);
+    render->setAutoUpdate(false);
 
-  auto return_value = inputImpl(input_args);
+    auto return_value = inputImpl(input_args);
 
-  render->setAutoUpdate(auto_update);
+    render->setAutoUpdate(auto_update);
 
-  return return_value;
-}
+    return return_value;
+  }
+catch (...)
+  {
+    handleException("grm_input");
+    return 0;
+  }
 
 int grm_is3d(const int x, const int y)
-{
-  int width, height, max_width_height;
-  double ndc_x, ndc_y;
+try
+  {
+    int width, height, max_width_height;
+    double ndc_x, ndc_y;
 
-  GRM::getFigureSize(&width, &height, nullptr, nullptr);
-  max_width_height = grm_max(width, height);
-  ndc_x = static_cast<double>(x) / max_width_height;
-  ndc_y = static_cast<double>(y) / max_width_height;
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
+    GRM::getFigureSize(&width, &height, nullptr, nullptr);
+    max_width_height = grm_max(width, height);
+    ndc_x = static_cast<double>(x) / max_width_height;
+    ndc_y = static_cast<double>(y) / max_width_height;
 
-  auto subplot_element = grm_get_subplot_from_ndc_points_using_dom(1, &ndc_x, &ndc_y);
+    auto subplot_element = grm_get_subplot_from_ndc_points_using_dom(1, &ndc_x, &ndc_y);
 
-  if (subplot_element && strEqualsAny(static_cast<std::string>(subplot_element->getAttribute("_kind")), "wireframe",
-                                      "surface", "line3", "scatter3", "trisurface", "volume", "isosurface", "molecule"))
-    {
-      return 1;
-    }
-  return 0;
-}
+    if (subplot_element &&
+        strEqualsAny(static_cast<std::string>(subplot_element->getAttribute("_kind")), "wireframe", "surface", "line3",
+                     "scatter3", "trisurface", "volume", "isosurface", "molecule"))
+      {
+        return 1;
+      }
+    return 0;
+  }
+catch (...)
+  {
+    handleException("grm_is3d");
+    return 0;
+  }
 
 int grm_get_box(const int x1, const int y1, const int x2, const int y2, const int keep_aspect_ratio, int *x, int *y,
                 int *w, int *h)
-{
-  int width, height, max_width_height;
-  double focus_x, focus_y, factor_x, factor_y;
-  double viewport_mid_x, viewport_mid_y;
-  double ws_window[4], viewport[4];
-  std::shared_ptr<GRM::Element> subplot_element;
-  GRM::getFigureSize(&width, &height, nullptr, nullptr);
-  max_width_height = grm_max(width, height);
-  if (!grm_get_focus_and_factor_from_dom(x1, y1, x2, y2, keep_aspect_ratio, &factor_x, &factor_y, &focus_x, &focus_y,
-                                         subplot_element))
-    {
-      return 0;
-    }
-  auto central_region = subplot_element->querySelectors("central_region");
-  ws_window[0] = static_cast<double>(subplot_element->parentElement()->getAttribute("ws_window_x_min"));
-  ws_window[1] = static_cast<double>(subplot_element->parentElement()->getAttribute("ws_window_x_max"));
-  ws_window[2] = static_cast<double>(subplot_element->parentElement()->getAttribute("ws_window_y_min"));
-  ws_window[3] = static_cast<double>(subplot_element->parentElement()->getAttribute("ws_window_y_max"));
-  if (!GRM::Render::getViewport(central_region, &viewport[0], &viewport[1], &viewport[2], &viewport[3]))
-    throw NotFoundError("Central region doesn't have a viewport but it should.\n");
-  viewport_mid_x = (viewport[1] + viewport[0]) / 2.0;
-  viewport_mid_y = (viewport[3] + viewport[2]) / 2.0;
-  *w = (int)grm_round(factor_x * width * (viewport[1] - viewport[0]) / (ws_window[1] - ws_window[0]));
-  *h = (int)grm_round(factor_y * height * (viewport[3] - viewport[2]) / (ws_window[3] - ws_window[2]));
-  *x = (int)grm_round(((viewport_mid_x + focus_x) - ((viewport_mid_x + focus_x) - viewport[0]) * factor_x) *
-                      max_width_height);
-  *y = (int)grm_round(height - ((viewport_mid_y + focus_y) - ((viewport_mid_y + focus_y) - viewport[3]) * factor_y) *
-                                   max_width_height);
-  return 1;
-}
+try
+  {
+    int width, height, max_width_height;
+    double focus_x, focus_y, factor_x, factor_y;
+    double viewport_mid_x, viewport_mid_y;
+    double ws_window[4], viewport[4];
+    std::shared_ptr<GRM::Element> subplot_element;
+
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
+    GRM::getFigureSize(&width, &height, nullptr, nullptr);
+    max_width_height = grm_max(width, height);
+    if (!grm_get_focus_and_factor_from_dom(x1, y1, x2, y2, keep_aspect_ratio, &factor_x, &factor_y, &focus_x, &focus_y,
+                                           subplot_element))
+      {
+        return 0;
+      }
+    auto central_region = subplot_element->querySelectors("central_region");
+    ws_window[0] = static_cast<double>(subplot_element->parentElement()->getAttribute("ws_window_x_min"));
+    ws_window[1] = static_cast<double>(subplot_element->parentElement()->getAttribute("ws_window_x_max"));
+    ws_window[2] = static_cast<double>(subplot_element->parentElement()->getAttribute("ws_window_y_min"));
+    ws_window[3] = static_cast<double>(subplot_element->parentElement()->getAttribute("ws_window_y_max"));
+    if (!GRM::Render::getViewport(central_region, &viewport[0], &viewport[1], &viewport[2], &viewport[3]))
+      throw NotFoundError("Central region doesn't have a viewport but it should.\n");
+    viewport_mid_x = (viewport[1] + viewport[0]) / 2.0;
+    viewport_mid_y = (viewport[3] + viewport[2]) / 2.0;
+    *w = (int)grm_round(factor_x * width * (viewport[1] - viewport[0]) / (ws_window[1] - ws_window[0]));
+    *h = (int)grm_round(factor_y * height * (viewport[3] - viewport[2]) / (ws_window[3] - ws_window[2]));
+    *x = (int)grm_round(((viewport_mid_x + focus_x) - ((viewport_mid_x + focus_x) - viewport[0]) * factor_x) *
+                        max_width_height);
+    *y = (int)grm_round(height - ((viewport_mid_y + focus_y) - ((viewport_mid_y + focus_y) - viewport[3]) * factor_y) *
+                                     max_width_height);
+    return 1;
+  }
+catch (...)
+  {
+    handleException("grm_get_box");
+    return 0;
+  }
 
 static grm_error_t findNearestTooltip(int mouse_x, int mouse_y, grm_tooltip_info_t *tooltip_info)
 {
@@ -1310,18 +1336,25 @@ static grm_error_t findNearestTooltip(int mouse_x, int mouse_y, grm_tooltip_info
 }
 
 grm_tooltip_info_t *grm_get_tooltip(int mouse_x, int mouse_y)
-{
-  nearest_tooltip = nullptr;
-  getTooltips(mouse_x, mouse_y, findNearestTooltip);
-  if (nearest_tooltip != nullptr && (mouse_x - nearest_tooltip->x_px) * (mouse_x - nearest_tooltip->x_px) +
-                                            (mouse_y - nearest_tooltip->y_px) * (mouse_y - nearest_tooltip->y_px) >
-                                        MAX_MOUSE_DIST)
-    {
-      nearest_tooltip->x_px = -1;
-      nearest_tooltip->y_px = -1;
-    }
-  return nearest_tooltip;
-}
+try
+  {
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return nullptr;
+    nearest_tooltip = nullptr;
+    getTooltips(mouse_x, mouse_y, findNearestTooltip);
+    if (nearest_tooltip != nullptr && (mouse_x - nearest_tooltip->x_px) * (mouse_x - nearest_tooltip->x_px) +
+                                              (mouse_y - nearest_tooltip->y_px) * (mouse_y - nearest_tooltip->y_px) >
+                                          MAX_MOUSE_DIST)
+      {
+        nearest_tooltip->x_px = -1;
+        nearest_tooltip->y_px = -1;
+      }
+    return nearest_tooltip;
+  }
+catch (...)
+  {
+    handleException("grm_get_tooltip");
+    return nullptr;
+  }
 
 static grm_error_t collectTooltips(int mouse_x, int mouse_y, grm_tooltip_info_t *tooltip_info)
 {
@@ -1329,167 +1362,183 @@ static grm_error_t collectTooltips(int mouse_x, int mouse_y, grm_tooltip_info_t 
 }
 
 grm_tooltip_info_t **grm_get_tooltips_x(int mouse_x, int mouse_y, unsigned int *array_length)
-{
-  grm_tooltip_info_t **tooltip_array = nullptr, **tooltip_ptr = nullptr;
-  TooltipReflistNode *tooltip_reflist_node = nullptr;
+try
+  {
+    grm_tooltip_info_t **tooltip_array = nullptr, **tooltip_ptr = nullptr;
+    TooltipReflistNode *tooltip_reflist_node = nullptr;
 
-  tooltip_list = tooltipReflistNew();
-  errorCleanupIf(tooltip_list == nullptr);
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return nullptr;
 
-  errorCleanupIf(getTooltips(mouse_x, mouse_y, collectTooltips) != GRM_ERROR_NONE);
+    tooltip_list = tooltipReflistNew();
+    errorCleanupIf(tooltip_list == nullptr);
 
-  tooltip_array = static_cast<grm_tooltip_info_t **>(calloc(tooltip_list->size + 1, sizeof(grm_tooltip_info_t *)));
-  errorCleanupIf(tooltip_array == nullptr);
+    errorCleanupIf(getTooltips(mouse_x, mouse_y, collectTooltips) != GRM_ERROR_NONE);
 
-  tooltip_ptr = tooltip_array;
-  tooltip_reflist_node = tooltip_list->head;
-  while (tooltip_reflist_node != nullptr)
-    {
-      *tooltip_ptr = tooltip_reflist_node->entry;
-      ++tooltip_ptr;
-      tooltip_reflist_node = tooltip_reflist_node->next;
-    }
-  *tooltip_ptr = static_cast<grm_tooltip_info_t *>(calloc(1, sizeof(grm_tooltip_info_t)));
-  errorCleanupIf(*tooltip_ptr == nullptr);
-  (*tooltip_ptr)->label = nullptr;
-  if (array_length != nullptr) *array_length = tooltip_list->size;
+    tooltip_array = static_cast<grm_tooltip_info_t **>(calloc(tooltip_list->size + 1, sizeof(grm_tooltip_info_t *)));
+    errorCleanupIf(tooltip_array == nullptr);
 
-  if (tooltip_list != nullptr)
-    {
-      tooltipReflistDelete(tooltip_list);
-      tooltip_list = nullptr;
-    }
+    tooltip_ptr = tooltip_array;
+    tooltip_reflist_node = tooltip_list->head;
+    while (tooltip_reflist_node != nullptr)
+      {
+        *tooltip_ptr = tooltip_reflist_node->entry;
+        ++tooltip_ptr;
+        tooltip_reflist_node = tooltip_reflist_node->next;
+      }
+    *tooltip_ptr = static_cast<grm_tooltip_info_t *>(calloc(1, sizeof(grm_tooltip_info_t)));
+    errorCleanupIf(*tooltip_ptr == nullptr);
+    (*tooltip_ptr)->label = nullptr;
+    if (array_length != nullptr) *array_length = tooltip_list->size;
 
-  return tooltip_array;
+    if (tooltip_list != nullptr)
+      {
+        tooltipReflistDelete(tooltip_list);
+        tooltip_list = nullptr;
+      }
 
-error_cleanup:
-  if (tooltip_array != nullptr)
-    {
-      if (tooltip_list != nullptr) free(tooltip_array[tooltip_list->size]);
-      free(tooltip_array);
-    }
-  if (tooltip_list != nullptr)
-    {
-      tooltip_reflist_node = tooltip_list->head;
-      while (tooltip_reflist_node != nullptr)
-        {
-          free(tooltip_reflist_node->entry);
-          tooltip_reflist_node = tooltip_reflist_node->next;
-        }
-      tooltipReflistDelete(tooltip_list);
-      tooltip_list = nullptr;
-    }
+    return tooltip_array;
 
-  return nullptr;
-}
+  error_cleanup:
+    if (tooltip_array != nullptr)
+      {
+        if (tooltip_list != nullptr) free(tooltip_array[tooltip_list->size]);
+        free(tooltip_array);
+      }
+    if (tooltip_list != nullptr)
+      {
+        tooltip_reflist_node = tooltip_list->head;
+        while (tooltip_reflist_node != nullptr)
+          {
+            free(tooltip_reflist_node->entry);
+            tooltip_reflist_node = tooltip_reflist_node->next;
+          }
+        tooltipReflistDelete(tooltip_list);
+        tooltip_list = nullptr;
+      }
+
+    return nullptr;
+  }
+catch (...)
+  {
+    handleException("grm_get_tooltips_x");
+    return nullptr;
+  }
 
 grm_accumulated_tooltip_info_t *grm_get_accumulated_tooltip_x(int mouse_x, int mouse_y)
-{
-  double *y = nullptr, *y_ptr = nullptr;
-  char **ylabels = nullptr, **ylabels_ptr = nullptr;
-  unsigned int min_dist = UINT_MAX;
-  grm_tooltip_info_t *nearest_tooltip = nullptr;
-  TooltipReflistNode *tooltip_reflist_node = nullptr;
-  grm_accumulated_tooltip_info_t *accumulated_tooltip = nullptr;
-  int width = 0, height = 0;
+try
+  {
+    double *y = nullptr, *y_ptr = nullptr;
+    char **ylabels = nullptr, **ylabels_ptr = nullptr;
+    unsigned int min_dist = UINT_MAX;
+    grm_tooltip_info_t *nearest_tooltip = nullptr;
+    TooltipReflistNode *tooltip_reflist_node = nullptr;
+    grm_accumulated_tooltip_info_t *accumulated_tooltip = nullptr;
+    int width = 0, height = 0;
 
-  GRM::getFigureSize(&width, &height, nullptr, nullptr);
-  auto max_width_height = grm_max(width, height);
-  auto ndc_x = static_cast<double>(mouse_x) / max_width_height;
-  auto ndc_y = static_cast<double>(height - mouse_y) / max_width_height;
-  auto subplot_element = grm_get_subplot_from_ndc_points_using_dom(1, &ndc_x, &ndc_y);
-  auto coordinate_system = subplot_element == nullptr ? nullptr : subplot_element->querySelectors("coordinate_system");
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return nullptr;
+    GRM::getFigureSize(&width, &height, nullptr, nullptr);
+    auto max_width_height = grm_max(width, height);
+    auto ndc_x = static_cast<double>(mouse_x) / max_width_height;
+    auto ndc_y = static_cast<double>(height - mouse_y) / max_width_height;
+    auto subplot_element = grm_get_subplot_from_ndc_points_using_dom(1, &ndc_x, &ndc_y);
+    auto coordinate_system =
+        subplot_element == nullptr ? nullptr : subplot_element->querySelectors("coordinate_system");
 
-  tooltip_list = tooltipReflistNew();
-  errorCleanupIf(tooltip_list == nullptr);
+    tooltip_list = tooltipReflistNew();
+    errorCleanupIf(tooltip_list == nullptr);
 
-  errorCleanupIf(getTooltips(mouse_x, mouse_y, collectTooltips, true) != GRM_ERROR_NONE);
+    errorCleanupIf(getTooltips(mouse_x, mouse_y, collectTooltips, true) != GRM_ERROR_NONE);
 
-  y = static_cast<double *>(malloc(tooltip_list->size * sizeof(double)));
-  errorCleanupIf(y == nullptr);
-  ylabels = static_cast<char **>(malloc((tooltip_list->size + 1) * sizeof(char *)));
-  errorCleanupIf(ylabels == nullptr);
+    y = static_cast<double *>(malloc(tooltip_list->size * sizeof(double)));
+    errorCleanupIf(y == nullptr);
+    ylabels = static_cast<char **>(malloc((tooltip_list->size + 1) * sizeof(char *)));
+    errorCleanupIf(ylabels == nullptr);
 
-  y_ptr = y;
-  ylabels_ptr = ylabels;
-  tooltip_reflist_node = tooltip_list->head;
-  while (tooltip_reflist_node != nullptr)
-    {
-      grm_tooltip_info_t *current_tooltip = tooltip_reflist_node->entry;
-      unsigned int current_dist = (current_tooltip->x_px - mouse_x) * (current_tooltip->x_px - mouse_x) +
-                                  (current_tooltip->y_px - mouse_y) * (current_tooltip->y_px - mouse_y);
-      if (current_dist < min_dist)
-        {
-          nearest_tooltip = current_tooltip;
-          min_dist = current_dist;
-        }
-      *y_ptr = current_tooltip->y;
-      *ylabels_ptr = (strcmp(current_tooltip->label, "") == 0) ? (char *)"y" : current_tooltip->label;
-      ++y_ptr;
-      ++ylabels_ptr;
-      tooltip_reflist_node = tooltip_reflist_node->next;
-    }
-  errorCleanupIf(nearest_tooltip == nullptr);
-  *ylabels_ptr = nullptr; /* terminate the ylabels array with a nullptr pointer to simplify loops */
+    y_ptr = y;
+    ylabels_ptr = ylabels;
+    tooltip_reflist_node = tooltip_list->head;
+    while (tooltip_reflist_node != nullptr)
+      {
+        grm_tooltip_info_t *current_tooltip = tooltip_reflist_node->entry;
+        unsigned int current_dist = (current_tooltip->x_px - mouse_x) * (current_tooltip->x_px - mouse_x) +
+                                    (current_tooltip->y_px - mouse_y) * (current_tooltip->y_px - mouse_y);
+        if (current_dist < min_dist)
+          {
+            nearest_tooltip = current_tooltip;
+            min_dist = current_dist;
+          }
+        *y_ptr = current_tooltip->y;
+        *ylabels_ptr = (strcmp(current_tooltip->label, "") == 0) ? (char *)"y" : current_tooltip->label;
+        ++y_ptr;
+        ++ylabels_ptr;
+        tooltip_reflist_node = tooltip_reflist_node->next;
+      }
+    errorCleanupIf(nearest_tooltip == nullptr);
+    *ylabels_ptr = nullptr; /* terminate the ylabels array with a nullptr pointer to simplify loops */
 
-  accumulated_tooltip = static_cast<grm_accumulated_tooltip_info_t *>(malloc(sizeof(grm_accumulated_tooltip_info_t)));
-  errorCleanupIf(accumulated_tooltip == nullptr);
-  accumulated_tooltip->n = tooltip_list->size;
-  accumulated_tooltip->x = nearest_tooltip->x;
-  accumulated_tooltip->x_time = nearest_tooltip->x_time;
-  accumulated_tooltip->x_px = nearest_tooltip->x_px;
-  accumulated_tooltip->x_label = nearest_tooltip->x_label;
-  accumulated_tooltip->y = y;
-  accumulated_tooltip->y_px = nearest_tooltip->y_px;
-  accumulated_tooltip->y_labels = ylabels;
+    accumulated_tooltip = static_cast<grm_accumulated_tooltip_info_t *>(malloc(sizeof(grm_accumulated_tooltip_info_t)));
+    errorCleanupIf(accumulated_tooltip == nullptr);
+    accumulated_tooltip->n = tooltip_list->size;
+    accumulated_tooltip->x = nearest_tooltip->x;
+    accumulated_tooltip->x_time = nearest_tooltip->x_time;
+    accumulated_tooltip->x_px = nearest_tooltip->x_px;
+    accumulated_tooltip->x_label = nearest_tooltip->x_label;
+    accumulated_tooltip->y = y;
+    accumulated_tooltip->y_px = nearest_tooltip->y_px;
+    accumulated_tooltip->y_labels = ylabels;
 
-  // timestamp dataset + shift should show a vertical line
-  if (coordinate_system != nullptr && coordinate_system->hasAttribute("_time_axis") &&
-      static_cast<int>(coordinate_system->getAttribute("_time_axis")))
-    {
-      double x_double = ndc_x, y_double = ndc_y;
-      gr_ndctowc(&x_double, &y_double);
-      struct tm timestamp_x_tm;
-      if (parseIso8601WithoutTimezone(accumulated_tooltip->x_time, timestamp_x_tm))
-        {
-          coordinate_system->setAttribute("x_ind", (int)mktime(&timestamp_x_tm));
-        }
-      else
-        coordinate_system->removeAttribute("x_ind");
-    }
+    // timestamp dataset + shift should show a vertical line
+    if (coordinate_system != nullptr && coordinate_system->hasAttribute("_time_axis") &&
+        static_cast<int>(coordinate_system->getAttribute("_time_axis")))
+      {
+        double x_double = ndc_x, y_double = ndc_y;
+        gr_ndctowc(&x_double, &y_double);
+        struct tm timestamp_x_tm;
+        if (parseIso8601WithoutTimezone(accumulated_tooltip->x_time, timestamp_x_tm))
+          {
+            coordinate_system->setAttribute("x_ind", (int)mktime(&timestamp_x_tm));
+          }
+        else
+          coordinate_system->removeAttribute("x_ind");
+      }
 
-  if (tooltip_list != nullptr)
-    {
-      tooltip_reflist_node = tooltip_list->head;
-      while (tooltip_reflist_node != nullptr)
-        {
-          free(tooltip_reflist_node->entry);
-          tooltip_reflist_node = tooltip_reflist_node->next;
-        }
-      tooltipReflistDelete(tooltip_list);
-      tooltip_list = nullptr;
-    }
+    if (tooltip_list != nullptr)
+      {
+        tooltip_reflist_node = tooltip_list->head;
+        while (tooltip_reflist_node != nullptr)
+          {
+            free(tooltip_reflist_node->entry);
+            tooltip_reflist_node = tooltip_reflist_node->next;
+          }
+        tooltipReflistDelete(tooltip_list);
+        tooltip_list = nullptr;
+      }
 
-  return accumulated_tooltip;
+    return accumulated_tooltip;
 
-error_cleanup:
-  free(y);
-  free(ylabels);
-  free(accumulated_tooltip);
-  if (tooltip_list != nullptr)
-    {
-      tooltip_reflist_node = tooltip_list->head;
-      while (tooltip_reflist_node != nullptr)
-        {
-          free(tooltip_reflist_node->entry);
-          tooltip_reflist_node = tooltip_reflist_node->next;
-        }
-      tooltipReflistDelete(tooltip_list);
-      tooltip_list = nullptr;
-    }
+  error_cleanup:
+    free(y);
+    free(ylabels);
+    free(accumulated_tooltip);
+    if (tooltip_list != nullptr)
+      {
+        tooltip_reflist_node = tooltip_list->head;
+        while (tooltip_reflist_node != nullptr)
+          {
+            free(tooltip_reflist_node->entry);
+            tooltip_reflist_node = tooltip_reflist_node->next;
+          }
+        tooltipReflistDelete(tooltip_list);
+        tooltip_list = nullptr;
+      }
 
-  return nullptr;
-}
+    return nullptr;
+  }
+catch (...)
+  {
+    handleException("grm_get_accumulated_tooltip_x");
+    return nullptr;
+  }
 
 grm_error_t getTooltipsImpl(int mouse_x, int mouse_y, grm_error_t (*tooltip_callback)(int, int, grm_tooltip_info_t *),
                             bool accumulated = false)
@@ -1530,7 +1579,7 @@ grm_error_t getTooltipsImpl(int mouse_x, int mouse_y, grm_error_t (*tooltip_call
       return GRM_ERROR_NONE;
     }
 
-  gr_savestate();
+  GrStateGuard gr_state_guard;
   processLimits(subplot_element);
   auto central_region = subplot_element->querySelectors("central_region");
   if (central_region->hasAttribute("orientation"))
@@ -1661,7 +1710,6 @@ grm_error_t getTooltipsImpl(int mouse_x, int mouse_y, grm_error_t (*tooltip_call
           info->label = output;
         }
       tooltip_callback(mouse_x, mouse_y, info);
-      gr_restorestate();
       return GRM_ERROR_NONE;
     }
 
@@ -2032,8 +2080,6 @@ grm_error_t getTooltipsImpl(int mouse_x, int mouse_y, grm_error_t (*tooltip_call
         }
       ++series_i;
     }
-  // should be no memory leak cause the other gr_restorestate is for the pie kind which also includes a return
-  gr_restorestate();
   return GRM_ERROR_NONE;
 }
 
@@ -2053,116 +2099,125 @@ grm_error_t getTooltips(int mouse_x, int mouse_y, grm_error_t (*tooltip_callback
 }
 
 int grm_get_hover_mode(int mouse_x, int mouse_y, int disable_movable_xform)
-{
-  int width, height, max_width_height;
-  GRM::getFigureSize(&width, &height, nullptr, nullptr);
-  max_width_height = grm_max(width, height);
+try
+  {
+    int width, height, max_width_height;
 
-  auto ndc_x = static_cast<double>(mouse_x) / max_width_height;
-  auto ndc_y = static_cast<double>(height - mouse_y) / max_width_height;
-  auto subplot_element = grm_get_subplot_from_ndc_point_using_dom(ndc_x, ndc_y);
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return DEFAULT_HOVER_MODE;
+    GRM::getFigureSize(&width, &height, nullptr, nullptr);
+    max_width_height = grm_max(width, height);
 
-  if (!disable_movable_xform)
-    {
-      if (subplot_element != nullptr)
-        {
-          std::shared_ptr<GRM::Element> movable = nullptr;
+    auto ndc_x = static_cast<double>(mouse_x) / max_width_height;
+    auto ndc_y = static_cast<double>(height - mouse_y) / max_width_height;
+    auto subplot_element = grm_get_subplot_from_ndc_point_using_dom(ndc_x, ndc_y);
 
-          auto movable_elems = subplot_element->querySelectorsAll("[movable=1]");
-          for (const auto &move_elem : movable_elems)
-            {
-              if (move_elem != nullptr)
-                {
-                  auto bbox_x_min = static_cast<double>(move_elem->getAttribute("_bbox_x_min"));
-                  auto bbox_x_max = static_cast<double>(move_elem->getAttribute("_bbox_x_max"));
-                  auto bbox_y_min = static_cast<double>(move_elem->getAttribute("_bbox_y_min"));
-                  auto bbox_y_max = static_cast<double>(move_elem->getAttribute("_bbox_y_max"));
-                  if (bbox_x_min <= mouse_x && bbox_x_max >= mouse_x && bbox_y_min <= mouse_y && bbox_y_max >= mouse_y)
-                    {
-                      if ((static_cast<std::string>(move_elem->getAttribute("name")) == "integral_left" ||
-                           static_cast<std::string>(move_elem->getAttribute("name")) == "integral_right") &&
-                          move_elem->localName() == "polyline")
-                        {
-                          return INTEGRAL_SIDE_HOVER_MODE;
-                        }
-                      return MOVABLE_HOVER_MODE;
-                    }
-                }
-            }
-        }
-    }
+    if (!disable_movable_xform)
+      {
+        if (subplot_element != nullptr)
+          {
+            std::shared_ptr<GRM::Element> movable = nullptr;
 
-  if (subplot_element != nullptr)
-    {
-      auto legend = subplot_element->querySelectors("legend");
-      auto kind = static_cast<std::string>(subplot_element->getAttribute("_kind"));
-      if (legend != nullptr && kind != "pie")
-        {
-          for (const auto &label : legend->children())
-            {
-              if (label->localName() != "label" || !label->hasAttribute("_bbox_x_min")) continue;
-              auto bbox_x_min = static_cast<double>(label->getAttribute("_bbox_x_min"));
-              auto bbox_x_max = static_cast<double>(label->getAttribute("_bbox_x_max"));
-              auto bbox_y_min = static_cast<double>(label->getAttribute("_bbox_y_min"));
-              auto bbox_y_max = static_cast<double>(label->getAttribute("_bbox_y_max"));
-              if (bbox_x_min <= mouse_x && bbox_x_max >= mouse_x && bbox_y_min <= mouse_y && bbox_y_max >= mouse_y)
-                return LEGEND_ELEMENT_HOVER_MODE;
-            }
-        }
-    }
+            auto movable_elems = subplot_element->querySelectorsAll("[movable=1]");
+            for (const auto &move_elem : movable_elems)
+              {
+                if (move_elem != nullptr)
+                  {
+                    auto bbox_x_min = static_cast<double>(move_elem->getAttribute("_bbox_x_min"));
+                    auto bbox_x_max = static_cast<double>(move_elem->getAttribute("_bbox_x_max"));
+                    auto bbox_y_min = static_cast<double>(move_elem->getAttribute("_bbox_y_min"));
+                    auto bbox_y_max = static_cast<double>(move_elem->getAttribute("_bbox_y_max"));
+                    if (bbox_x_min <= mouse_x && bbox_x_max >= mouse_x && bbox_y_min <= mouse_y &&
+                        bbox_y_max >= mouse_y)
+                      {
+                        if ((static_cast<std::string>(move_elem->getAttribute("name")) == "integral_left" ||
+                             static_cast<std::string>(move_elem->getAttribute("name")) == "integral_right") &&
+                            move_elem->localName() == "polyline")
+                          {
+                            return INTEGRAL_SIDE_HOVER_MODE;
+                          }
+                        return MOVABLE_HOVER_MODE;
+                      }
+                  }
+              }
+          }
+      }
 
-  std::vector<std::string> ndc_transformation_elems = {
-      "figure",
-      "plot",
-      "colorbar",
-      "label",
-      "titles_3d",
-      "layout_grid_element",
-      "layout_grid",
-      "central_region",
-      "side_region",
-      "marginal_heatmap_plot",
-      "legend",
-      "axis",
-      "side_plot_region",
-      "text_region",
-      "coordinate_system",
-  };
+    if (subplot_element != nullptr)
+      {
+        auto legend = subplot_element->querySelectors("legend");
+        auto kind = static_cast<std::string>(subplot_element->getAttribute("_kind"));
+        if (legend != nullptr && kind != "pie")
+          {
+            for (const auto &label : legend->children())
+              {
+                if (label->localName() != "label" || !label->hasAttribute("_bbox_x_min")) continue;
+                auto bbox_x_min = static_cast<double>(label->getAttribute("_bbox_x_min"));
+                auto bbox_x_max = static_cast<double>(label->getAttribute("_bbox_x_max"));
+                auto bbox_y_min = static_cast<double>(label->getAttribute("_bbox_y_min"));
+                auto bbox_y_max = static_cast<double>(label->getAttribute("_bbox_y_max"));
+                if (bbox_x_min <= mouse_x && bbox_x_max >= mouse_x && bbox_y_min <= mouse_y && bbox_y_max >= mouse_y)
+                  return LEGEND_ELEMENT_HOVER_MODE;
+              }
+          }
+      }
 
-  for (const auto &elem : grm_get_document_root()->querySelectorsAll("[_selected_for_move=\"1\"]"))
-    {
-      if (!elem->hasAttribute("_bbox_x_min")) continue;
-      if (std::find(ndc_transformation_elems.begin(), ndc_transformation_elems.end(), elem->localName()) !=
-              ndc_transformation_elems.end() &&
-          !elem->hasAttribute("viewport_x_min"))
-        continue;
+    std::vector<std::string> ndc_transformation_elems = {
+        "figure",
+        "plot",
+        "colorbar",
+        "label",
+        "titles_3d",
+        "layout_grid_element",
+        "layout_grid",
+        "central_region",
+        "side_region",
+        "marginal_heatmap_plot",
+        "legend",
+        "axis",
+        "side_plot_region",
+        "text_region",
+        "coordinate_system",
+    };
 
-      auto bbox_x_min = static_cast<double>(elem->getAttribute("_bbox_x_min"));
-      auto bbox_x_max = static_cast<double>(elem->getAttribute("_bbox_x_max"));
-      auto bbox_y_min = static_cast<double>(elem->getAttribute("_bbox_y_min"));
-      auto bbox_y_max = static_cast<double>(elem->getAttribute("_bbox_y_max"));
+    for (const auto &elem : grm_get_document_root()->querySelectorsAll("[_selected_for_move=\"1\"]"))
+      {
+        if (!elem->hasAttribute("_bbox_x_min")) continue;
+        if (std::find(ndc_transformation_elems.begin(), ndc_transformation_elems.end(), elem->localName()) !=
+                ndc_transformation_elems.end() &&
+            !elem->hasAttribute("viewport_x_min"))
+          continue;
 
-      // check if the cursor is at the border of the box or not
-      if (((mouse_x > bbox_x_min - 5 && mouse_x < bbox_x_min + 5) ||
-           (mouse_x > bbox_x_max - 5 && mouse_x < bbox_x_max + 5)) &&
-          mouse_y > bbox_y_min + 5 && mouse_y < bbox_y_max - 5)
-        return HORIZONTAL_SCALE_HOVER_MODE;
-      if (((mouse_y > bbox_y_min - 5 && mouse_y < bbox_y_min + 5) ||
-           (mouse_y > bbox_y_max - 5 && mouse_y < bbox_y_max + 5)) &&
-          mouse_x > bbox_x_min + 5 && mouse_x < bbox_x_max - 5)
-        return VERTICAL_SCALE_HOVER_MODE;
-      if ((mouse_x > bbox_x_min - 5 && mouse_x < bbox_x_min + 5 && mouse_y > bbox_y_min - 5 &&
-           mouse_y < bbox_y_min + 5) ||
-          (mouse_x > bbox_x_max - 5 && mouse_x < bbox_x_max + 5 && mouse_y > bbox_y_max - 5 &&
-           mouse_y < bbox_y_max + 5))
-        return F_DIAGONAL_SCALE_HOVER_MODE;
-      if ((mouse_x > bbox_x_min - 5 && mouse_x < bbox_x_min + 5 && mouse_y > bbox_y_max - 5 &&
-           mouse_y < bbox_y_max + 5) ||
-          (mouse_x > bbox_x_max - 5 && mouse_x < bbox_x_max + 5 && mouse_y > bbox_y_min - 5 &&
-           mouse_y < bbox_y_min + 5))
-        return B_DIAGONAL_SCALE_HOVER_MODE;
-      if (bbox_x_min <= mouse_x && mouse_x <= bbox_x_max && bbox_y_min <= mouse_y && mouse_y <= bbox_y_max)
-        return MOVE_HOVER_MODE;
-    }
-  return DEFAULT_HOVER_MODE;
-}
+        auto bbox_x_min = static_cast<double>(elem->getAttribute("_bbox_x_min"));
+        auto bbox_x_max = static_cast<double>(elem->getAttribute("_bbox_x_max"));
+        auto bbox_y_min = static_cast<double>(elem->getAttribute("_bbox_y_min"));
+        auto bbox_y_max = static_cast<double>(elem->getAttribute("_bbox_y_max"));
+
+        // check if the cursor is at the border of the box or not
+        if (((mouse_x > bbox_x_min - 5 && mouse_x < bbox_x_min + 5) ||
+             (mouse_x > bbox_x_max - 5 && mouse_x < bbox_x_max + 5)) &&
+            mouse_y > bbox_y_min + 5 && mouse_y < bbox_y_max - 5)
+          return HORIZONTAL_SCALE_HOVER_MODE;
+        if (((mouse_y > bbox_y_min - 5 && mouse_y < bbox_y_min + 5) ||
+             (mouse_y > bbox_y_max - 5 && mouse_y < bbox_y_max + 5)) &&
+            mouse_x > bbox_x_min + 5 && mouse_x < bbox_x_max - 5)
+          return VERTICAL_SCALE_HOVER_MODE;
+        if ((mouse_x > bbox_x_min - 5 && mouse_x < bbox_x_min + 5 && mouse_y > bbox_y_min - 5 &&
+             mouse_y < bbox_y_min + 5) ||
+            (mouse_x > bbox_x_max - 5 && mouse_x < bbox_x_max + 5 && mouse_y > bbox_y_max - 5 &&
+             mouse_y < bbox_y_max + 5))
+          return F_DIAGONAL_SCALE_HOVER_MODE;
+        if ((mouse_x > bbox_x_min - 5 && mouse_x < bbox_x_min + 5 && mouse_y > bbox_y_max - 5 &&
+             mouse_y < bbox_y_max + 5) ||
+            (mouse_x > bbox_x_max - 5 && mouse_x < bbox_x_max + 5 && mouse_y > bbox_y_min - 5 &&
+             mouse_y < bbox_y_min + 5))
+          return B_DIAGONAL_SCALE_HOVER_MODE;
+        if (bbox_x_min <= mouse_x && mouse_x <= bbox_x_max && bbox_y_min <= mouse_y && mouse_y <= bbox_y_max)
+          return MOVE_HOVER_MODE;
+      }
+    return DEFAULT_HOVER_MODE;
+  }
+catch (...)
+  {
+    handleException("grm_get_hover_mode");
+    return DEFAULT_HOVER_MODE;
+  }
