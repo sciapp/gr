@@ -7,6 +7,7 @@ set(
   args_automatic_array_conversion.c
   bson_serialize_deserialize.c
   custom_transport.c
+  degenerate_data.c
   get_compatible_format.c
   grid_args.c
   plot_errors.c
@@ -34,3 +35,6 @@ foreach(executable_source ${EXECUTABLE_SOURCES})
       CXX_EXTENSIONS OFF
   )
 endforeach()
+
+# This test also calls functions of GR and GR3 directly
+target_link_libraries("${PROJECT_NAME}_degenerate_data" PRIVATE gr_shared gr3_shared)

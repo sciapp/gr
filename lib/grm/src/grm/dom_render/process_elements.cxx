@@ -3039,8 +3039,12 @@ void processColorbar(const std::shared_ptr<GRM::Element> &element, const std::sh
   processTextEncoding(active_figure);
   processColormap(plot_parent);
 
-  if (!getLimitsForColorbar(element, c_min, c_max) && !getLimitsForColorbar(plot_parent, c_min, c_max))
-    throw NotFoundError("Missing limits\n");
+  if (!getLimitsForColorbar(element, c_min, c_max))
+    {
+      // there is no range for the colors if the data does not contain any finite value -> do not draw a colorbar
+      for (const auto &child : element->children()) child->remove();
+      return;
+    }
 
   z_log = static_cast<int>(plot_parent->getAttribute("z_log"));
   location = static_cast<std::string>(element->parentElement()->parentElement()->getAttribute("location"));
@@ -7170,6 +7174,22 @@ void processHeatmap(const std::shared_ptr<GRM::Element> &element, const std::sha
                        (y_vec.empty() || isEquidistantArray(rows, &(y_vec[0])));
   if (!is_uniform_heatmap && (x_vec.empty() || y_vec.empty()))
     throw NotFoundError("Heatmap series is missing x- or y-data or the data has to be uniform.\n");
+  if (!is_uniform_heatmap)
+    {
+      // a single coordinate is no cell edge, use the edges of the (also widened) window
+      if (cols == 1)
+        {
+          x_vec.push_back(x_vec[0]);
+          widenEmptyRange(x_vec[0], x_vec[1], static_cast<int>(plot_parent->getAttribute("x_log")));
+          cols = 2;
+        }
+      if (rows == 1)
+        {
+          y_vec.push_back(y_vec[0]);
+          widenEmptyRange(y_vec[0], y_vec[1], static_cast<int>(plot_parent->getAttribute("y_log")));
+          rows = 2;
+        }
+    }
   if (cols < 1 || rows < 1) throw std::length_error("For heatmap series x-, y- and z-data must not be empty.\n");
   /* The coordinates are the edges of the cells if the data is nonuniform */
   if (static_cast<size_t>(is_uniform_heatmap ? cols : cols - 1) * (is_uniform_heatmap ? rows : rows - 1) > z_length)
@@ -7237,6 +7257,9 @@ void processHeatmap(const std::shared_ptr<GRM::Element> &element, const std::sha
       x_vec = y_vec;
       y_vec = tmp2;
     }
+  // a single column or row has no extent, let it fill the (also widened) window
+  widenEmptyRange(x_min, x_max, static_cast<int>(plot_parent->getAttribute("x_log")));
+  widenEmptyRange(y_min, y_max, static_cast<int>(plot_parent->getAttribute("y_log")));
 
   if (element_context->hasAttribute("marginal_heatmap_kind"))
     {
@@ -7299,7 +7322,8 @@ void processHeatmap(const std::shared_ptr<GRM::Element> &element, const std::sha
   for (i = 0; i < 256; i++) gr_inqcolor(1000 + i, icmap + i);
 
   data = std::vector<int>(rows * cols);
-  if (z_max > z_min)
+  // if all values are equal, `c_min` and `c_max` were widened and can be used to get the color
+  if (z_max > z_min || (z_max == z_min && c_max > c_min))
     {
       for (i = 0; i < rows; i++)
         {
@@ -7325,7 +7349,15 @@ void processHeatmap(const std::shared_ptr<GRM::Element> &element, const std::sha
     }
   else
     {
-      for (i = 0; i < cols * rows; i++) data[i] = 0;
+      // NaN values are transparent
+      for (i = 0; i < rows; i++)
+        {
+          for (j = 0; j < cols; j++)
+            {
+              zv = is_vertical ? z_vec[i + j * rows] : z_vec[j + i * cols];
+              data[j + i * cols] = grm_isnan(zv) ? -1 : 0;
+            }
+        }
     }
   rgba = std::vector<int>(rows * cols);
 
@@ -9075,7 +9107,10 @@ void processPolarHeatmap(const std::shared_ptr<GRM::Element> &element, const std
 
       for (int elem = 0; elem < rows * cols; ++elem)
         {
-          z_vec[elem] = z_range_min + (z_range_max - z_range_min) * (z_vec[elem] - min_val) / (max_val - min_val);
+          // all values are equal if `max_val` is not greater than `min_val`
+          z_vec[elem] = max_val > min_val
+                            ? z_range_min + (z_range_max - z_range_min) * (z_vec[elem] - min_val) / (max_val - min_val)
+                            : z_range_min;
         }
     }
 
@@ -9126,7 +9161,8 @@ void processPolarHeatmap(const std::shared_ptr<GRM::Element> &element, const std
   for (i = 0; i < 256; i++) gr_inqcolor(1000 + static_cast<int>(i), icmap + i);
 
   data = std::vector<int>(rows * cols);
-  if (z_max > z_min)
+  // if all values are equal, `c_min` and `c_max` were widened and can be used to get the color
+  if (z_max > z_min || (z_max == z_min && c_max > c_min))
     {
       for (i = 0; i < cols * rows; i++)
         {

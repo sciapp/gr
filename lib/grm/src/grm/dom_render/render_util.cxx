@@ -2403,6 +2403,31 @@ void GRM::getFigureSize(int *pixel_width, int *pixel_height, double *metric_widt
   if (metric_height != nullptr) *metric_height = metric_size[1];
 }
 
+void widenEmptyRange(double &min, double &max, bool is_log)
+{
+  /*!
+   * Widen a range which only consists of a single value, for example because all data values are equal. Such a range
+   * can neither be used as window nor be divided by ticks. Other ranges are not changed.
+   *
+   * \param[in,out] min The lower limit of the range
+   * \param[in,out] max The upper limit of the range
+   * \param[in] is_log True if the range is used for a logarithmic axis, the limits stay positive in this case
+   */
+  if (min != max) return;
+  if (is_log && min > 0)
+    {
+      min /= 10.0;
+      max *= 10.0;
+    }
+  else
+    {
+      // same distance as in `gr_adjustlimits`, an absolute distance of 1 would get lost for large values
+      const double distance = grm_max(1.0, std::abs(min) * 1e-3);
+      min -= distance;
+      max += distance;
+    }
+}
+
 bool getLimitsForColorbar(const std::shared_ptr<GRM::Element> &element, double &c_min, double &c_max)
 {
   bool limits_found = true;
@@ -2466,6 +2491,11 @@ bool getLimitsForColorbar(const std::shared_ptr<GRM::Element> &element, double &
                 }
             }
         }
+    }
+  if (limits_found)
+    {
+      const bool z_log = plot_parent->hasAttribute("z_log") && static_cast<int>(plot_parent->getAttribute("z_log"));
+      widenEmptyRange(c_min, c_max, z_log);
     }
   return limits_found;
 }
@@ -4073,6 +4103,11 @@ void calculateInitialCoordinateLims(const std::shared_ptr<GRM::Element> &element
                   if (min_component != DBL_MAX && max_component != -DBL_MAX)
                     {
                       auto lim = static_cast<std::string>(current_range_keys->plot);
+                      // `c` shares the logarithmic scale with `z`
+                      const auto log_key = (lim == "c_lim" ? "z" : lim.substr(0, lim.find('_'))) + "_log";
+                      widenEmptyRange(min_component, max_component,
+                                      element->hasAttribute(log_key) &&
+                                          static_cast<int>(element->getAttribute(log_key)));
                       if (strEqualsAny(*current_component_name, "x", "y") && !strEqualsAny(location, "x", "y") &&
                           plot_type == "2d")
                         {

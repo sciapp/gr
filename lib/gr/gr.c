@@ -208,6 +208,7 @@ struct ray_casting_attr
   int algorithm;
   double *data, *dmin_ptr, *dmax_ptr;
   double *min_val, *max_val, *pixels;
+  int only_negative; /* the volume has no positive value -> negative results are valid, `NAN` marks missing pixels */
 };
 
 struct thread_attr
@@ -263,6 +264,7 @@ typedef struct
 struct cpubasedvolume_2pass_priv
 {
   double *pixels;
+  int only_negative;
 };
 
 struct hexbin_2pass_priv
@@ -5964,8 +5966,19 @@ void gr_axis(const char *spec, axis_t *axis)
     }
   else
     {
+      const double range = axis->max - axis->min;
+
+      /* An empty or infinite range (e.g. `min == max` or NaN) cannot be divided into intervals -> no ticks */
+      if (!(range > 0 && range <= DBL_MAX))
+        {
+          if (is_nan(axis->tick)) axis->tick = 0;
+          return;
+        }
       if (is_nan(axis->tick)) axis->tick = gr_tick(axis->min, axis->max) / 5;
-      axis->num_ticks = (int)((axis->max - axis->min) / axis->tick + 0.5) + 1;
+      /* The loop below only terminates if there is a positive distance between the ticks */
+      if (!(axis->tick > 0)) return;
+
+      axis->num_ticks = (int)(range / axis->tick + 0.5) + 1;
       axis->ticks = (tick_t *)xcalloc(axis->num_ticks, sizeof(tick_t));
       if (axis->major_count > 0)
         {
@@ -5978,12 +5991,13 @@ void gr_axis(const char *spec, axis_t *axis)
           axis->tick_labels = NULL;
         }
 
-      epsilon = FEPS * (axis->max - axis->min);
+      epsilon = FEPS * range;
 
       i = isucc(axis->min / axis->tick);
       a = i * axis->tick;
       j = k = 0;
-      while (a <= axis->max + epsilon)
+      /* If the range is close to the floating point precision, more tick values than expected can be rounded into it */
+      while (a <= axis->max + epsilon && j < axis->num_ticks)
         {
           axis->ticks[j].value = a;
           if (axis->major_count > 0)
@@ -14376,15 +14390,18 @@ int gr_uselinespec(const char *linespec)
 
 void gr_adjustlimits(double *amin, double *amax)
 {
-  double a = log10(*amax - *amin), b = 1;
+  double a, b = 1;
   double quotient, remainder, exponent, scale;
 
   if (*amin == *amax)
     {
-      *amin -= 1;
-      *amax += 1;
+      /* An absolute distance of 1 would get lost for large values */
+      double distance = max(1, fabs(*amin) * 1e-3);
+      *amin -= distance;
+      *amax += distance;
     }
 
+  a = log10(*amax - *amin);
   remainder = fmod(a, b);
   quotient = (a - remainder) / b;
   if (remainder)
@@ -15704,7 +15721,7 @@ void gr_inqvolumeflags(int *border, int *max_threads, int *picture_width, int *p
   *approximative_calculation = vt.approximative_calculation;
 }
 
-static void draw_volume(const double *pixels)
+static void draw_volume(const double *pixels, int only_negative)
 {
   int i;
   double dmax, dmin = 0;
@@ -15722,6 +15739,18 @@ static void draw_volume(const double *pixels)
         }
     }
 
+  if (only_negative)
+    {
+      dmin = DBL_MAX;
+      dmax = -DBL_MAX;
+      for (i = 0; i < vt.picture_width * vt.picture_height; i++)
+        {
+          if (is_nan(pixels[i])) continue;
+          dmin = min(dmin, pixels[i]);
+          dmax = max(dmax, pixels[i]);
+        }
+    }
+
   if (!isnan(color_lim_min)) dmin = color_lim_min;
   if (!isnan(color_lim_max)) dmax = color_lim_max;
 
@@ -15733,7 +15762,17 @@ static void draw_volume(const double *pixels)
 
   for (i = 0; i < vt.picture_width * vt.picture_height; i++)
     {
-      if (pixels[i] >= 0)
+      if (only_negative)
+        {
+          if (!is_nan(pixels[i]))
+            {
+              /* use the middle of the colormap if all values are equal */
+              double value = dmax > dmin ? (pixels[i] - dmin) / (dmax - dmin) : 0.5;
+              value = max(0, min(1, value));
+              ipixels[i] = (255u << 24) + colormap[(int)(value * (last_color - first_color))];
+            }
+        }
+      else if (pixels[i] >= 0)
         {
           if (dmax == 0)
             {
@@ -15846,6 +15885,11 @@ static void ray_casting_thread(void *arg)
             {
               /* absorption */
               color = 1;
+            }
+          else if (rc->only_negative && algorithm == 2)
+            {
+              /* the maximum can be less than zero */
+              color = -DBL_MAX;
             }
 
           /* cast ray */
@@ -15978,19 +16022,19 @@ static void ray_casting_thread(void *arg)
           if (min_val_t[0] - (ray_start[0] + max_lambda * ray_dir[0]) > eps ||
               (ray_start[0] + max_lambda * ray_dir[0]) - max_val_t[0] > eps)
             {
-              pixels[i + j * vt.picture_width] = -1;
+              pixels[i + j * vt.picture_width] = rc->only_negative ? NAN : -1;
               continue;
             }
           if (min_val_t[1] - (ray_start[1] + max_lambda * ray_dir[1]) > eps ||
               (ray_start[1] + max_lambda * ray_dir[1]) - max_val_t[1] > eps)
             {
-              pixels[i + j * vt.picture_width] = -1;
+              pixels[i + j * vt.picture_width] = rc->only_negative ? NAN : -1;
               continue;
             }
           if (min_val_t[2] - (ray_start[2] + max_lambda * ray_dir[2]) > eps ||
               (ray_start[2] + max_lambda * ray_dir[2]) - max_val_t[2] > eps)
             {
-              pixels[i + j * vt.picture_width] = -1;
+              pixels[i + j * vt.picture_width] = rc->only_negative ? NAN : -1;
               continue;
             }
           ray_start[0] += max_lambda * ray_dir[0];
@@ -16400,6 +16444,7 @@ static void ray_casting_thread(void *arg)
               /* absorption */
               color = exp(-color);
             }
+          if (color == -DBL_MAX) color = NAN;
           if (rc->dmax_ptr != NULL && color > *dmax_ptr) color = *dmax_ptr;
           if (rc->dmin_ptr != NULL && color < *dmin_ptr) color = *dmin_ptr;
           pixels[i + j * vt.picture_width] = color;
@@ -16488,6 +16533,9 @@ void gr_cpubasedvolume(int nx, int ny, int nz, double *data, int algorithm, doub
  *                           parameter.
  * \returns                  a context struct in the first pass, NULL in the second pass.
  *
+ * Rays with a negative result are transparent. Only if the volume contains negative but no positive values, the
+ * negative results are drawn, and `dmin_ptr` and `dmax_ptr` are set to negative values.
+ *
  * \verbatim embed:rst:leading-asterisk
  *
  * Available algorithms are:
@@ -16575,6 +16623,17 @@ const cpubasedvolume_2pass_t *gr_cpubasedvolume_2pass(int nx, int ny, int nz, do
       f.min_val = min_val;
       f.max_val = max_val;
       f.pixels = pixels;
+      /* Rays with a negative result are transparent. This would hide the whole volume if there is no positive value.
+       * The absorption model always has positive results. */
+      f.only_negative = 0;
+      if (algorithm != 1)
+        {
+          for (i = 0; i < nx * ny * nz && !(data[i] > 0); i++)
+            {
+              if (data[i] < 0) f.only_negative = 1;
+            }
+          if (i < nx * ny * nz) f.only_negative = 0;
+        }
       vt.ray_casting = &f;
 
 /* creates the threadpool */
@@ -16621,7 +16680,20 @@ const cpubasedvolume_2pass_t *gr_cpubasedvolume_2pass(int nx, int ny, int nz, do
 #endif
 
       /* calculate the min and max value of all pixels */
-      if (dmax_ptr && *dmax_ptr < 0)
+      if (f.only_negative)
+        {
+          double min_color = DBL_MAX, max_color = -DBL_MAX;
+          for (i = 0; i < vt.picture_width * vt.picture_height; i++)
+            {
+              if (is_nan(pixels[i])) continue;
+              min_color = min(min_color, pixels[i]);
+              max_color = max(max_color, pixels[i]);
+            }
+          if (min_color > max_color) min_color = max_color = 0; /* the volume is not visible */
+          if (dmax_ptr && *dmax_ptr < 0) *dmax_ptr = max_color;
+          if (dmin_ptr && *dmin_ptr < 0) *dmin_ptr = min_color;
+        }
+      else if (dmax_ptr && *dmax_ptr < 0)
         {
           double max_color = 0;
           for (i = 0; i < vt.picture_width * vt.picture_height; i++)
@@ -16630,7 +16702,7 @@ const cpubasedvolume_2pass_t *gr_cpubasedvolume_2pass(int nx, int ny, int nz, do
             }
           *dmax_ptr = max_color;
         }
-      if (dmin_ptr && *dmin_ptr < 0)
+      if (!f.only_negative && dmin_ptr && *dmin_ptr < 0)
         {
           double min_color = pixels[0];
           for (i = 1; i < vt.picture_width * vt.picture_height; i++)
@@ -16647,6 +16719,7 @@ const cpubasedvolume_2pass_t *gr_cpubasedvolume_2pass(int nx, int ny, int nz, do
       context_->action = GR_2PASS_CLEANUP | GR_2PASS_RENDER; /* render and clean up by default */
       context_->priv = (cpubasedvolume_2pass_priv_t *)xmalloc(sizeof(cpubasedvolume_2pass_priv_t));
       context_->priv->pixels = pixels;
+      context_->priv->only_negative = f.only_negative;
     }
   else
     {
@@ -16654,7 +16727,7 @@ const cpubasedvolume_2pass_t *gr_cpubasedvolume_2pass(int nx, int ny, int nz, do
 
       if (context->action & GR_2PASS_RENDER)
         {
-          draw_volume(pixels);
+          draw_volume(pixels, context->priv->only_negative);
           if (flag_stream)
             {
               gr_writestream("<cpubasedvolume nx=\"%i\" ny=\"%i\" nz=\"%i\" />\n", nx, ny, nz);

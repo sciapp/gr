@@ -374,7 +374,8 @@ grm_error_t fromBsonParseString(FromBsonState *state)
 
   if ((error = fromBsonReadLength(state, &length)) != GRM_ERROR_NONE) return error;
 
-  state->cur_value_buf = malloc(length * sizeof(char));
+  /* The buffer stores a pointer to the string, not the string itself */
+  state->cur_value_buf = malloc(sizeof(const char *));
   if (state->cur_value_buf == NULL)
     {
       debugPrintMallocError();
