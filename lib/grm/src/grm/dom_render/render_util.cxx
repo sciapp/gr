@@ -2346,7 +2346,9 @@ void GRM::getFigureSize(int *pixel_width, int *pixel_height, double *metric_widt
   std::string size_unit, size_type;
   std::array<std::string, 2> vars = {"x", "y"};
   std::array<double, 2> default_size = {PLOT_DEFAULT_WIDTH, PLOT_DEFAULT_HEIGHT};
-  std::shared_ptr<GRM::Element> figure = grm_get_render()->getActiveFigure();
+  /* There is no active figure (or even no render object) before the first plot, use the default size in this case */
+  auto render = grm_get_render();
+  std::shared_ptr<GRM::Element> figure = (render != nullptr) ? render->getActiveFigure() : nullptr;
 
 #ifdef __EMSCRIPTEN__
   display_metric_width = 0.16384;
@@ -2362,7 +2364,7 @@ void GRM::getFigureSize(int *pixel_width, int *pixel_height, double *metric_widt
   dpi[1] = dpm[1] * 0.0254;
 
   /* TODO: Overwork this calculation */
-  if (figure->hasAttribute("size_x") && figure->hasAttribute("size_y"))
+  if (figure != nullptr && figure->hasAttribute("size_x") && figure->hasAttribute("size_y"))
     {
       for (i = 0; i < 2; ++i)
         {

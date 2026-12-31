@@ -45,6 +45,7 @@ int main(void)
   grm_args_t *args;
   grm_args_t *series[N_SERIES];
   grm_args_t *inner_series[INNER_N_SERIES];
+  grm_args_t *ticks[3], *mod;
   int i, j;
 
   args = grm_args_new();
@@ -56,8 +57,16 @@ int main(void)
   sleep(3);
 
   /* Draw the bar plot with locations specified by x and y values in the bars*/
-  grm_args_push(args, "xticklabels", "nS", n_y, xticklabels);
-  grm_args_push(args, "ylabels", "nS", n_y, ylabels);
+  mod = grm_args_new();
+  for (i = 0; i < n_y; ++i)
+    {
+      ticks[i] = grm_args_new();
+      grm_args_push(ticks[i], "tick_value", "d", i + 1.0);
+      grm_args_push(ticks[i], "tick_label", "s", xticklabels[i]);
+    }
+  grm_args_push(mod, "x", "nA", n_y, ticks);
+  grm_args_push(args, "axes_mod", "a", mod);
+  grm_args_push(args, "y_labels", "nS", n_y, ylabels);
   grm_plot(args);
   sleep(3);
 
@@ -74,25 +83,26 @@ int main(void)
   grm_plot(args);
   sleep(3);
 
-  /* Draw the bar plot with bars that have individual bar_color, edge_color, edge_with */
+  /* Draw the bar plot with bars that have individual bar_color, edge_color, edge_with.
+   * RGB colors are stored in the context and are referenced by their key. */
   auto root = grm_get_document_root();
-  auto render = grm_get_render();
+  auto &context = *grm_get_render()->getContext();
+  context["edge_rgb"] = std::vector<double>{0.9, 0.6, 0.3};
+  context["bar_rgb_1"] = std::vector<double>{0.0, 0.666, 0.333};
+  context["bar_rgb_2"] = std::vector<double>{0.111, 0.222, 0.333};
+
+  auto bars = root->querySelectorsAll("bar");
 
   /* Set individual edge_width and edge_color */
-  auto edges = root->querySelectorsAll("drawrect");
-  edges[2]->setAttribute("linewidth", 5.0);
-  auto index = render->setColorRep(edges[2], 0.9, 0.6, 0.3);
-  edges[2]->setAttribute("linecolorind", index);
+  bars[2]->setAttribute("line_width", 5.0);
+  bars[2]->setAttribute("line_color", "edge_rgb");
 
   /* Set individual bar_color */
-  auto bars = root->querySelectorsAll("fillrect");
-  for (int i; i < 2; ++i)
+  for (i = 0; i < 2; ++i)
     {
-      auto index = render->setColorRep(bars[i], 0.0, 0.666, 0.333);
-      bars[i]->setAttribute("fillcolorind", index);
+      bars[i]->setAttribute("fill_color", "bar_rgb_1");
     }
-  index = render->setColorRep(bars[2], 0.111, 0.222, 0.333);
-  bars[2]->setAttribute("fillcolorind", index);
+  bars[2]->setAttribute("fill_color", "bar_rgb_2");
 
   grm_render();
   sleep(3);
@@ -118,11 +128,11 @@ int main(void)
       series[i] = grm_args_new();
     }
   grm_args_push(series[0], "y", "nD", n_yy, yy1);
-  grm_args_push(series[0], "ylabels", "nS", n_yy, yy1_labels);
+  grm_args_push(series[0], "y_labels", "nS", n_yy, yy1_labels);
   grm_args_push(series[1], "y", "nD", n_yy, yy2);
-  grm_args_push(series[1], "ylabels", "nS", n_yy, yy2_labels);
+  grm_args_push(series[1], "y_labels", "nS", n_yy, yy2_labels);
   grm_args_push(series[2], "y", "nD", n_yy, yy3);
-  grm_args_push(series[2], "ylabels", "nS", n_yy, yy3_labels);
+  grm_args_push(series[2], "y_labels", "nS", n_yy, yy3_labels);
 
   grm_args_push(args, "kind", "s", "barplot");
   grm_args_push(args, "style", "s", "lined");
@@ -161,7 +171,7 @@ int main(void)
   grm_args_push(args, "y", "nD", n_yy_pos_neg, yy_pos_neg);
   grm_args_push(args, "kind", "s", "barplot");
   grm_args_push(args, "style", "s", "stacked");
-  grm_args_push(args, "ylabels", "nS", n_yy_pos_neg, yy_pos_neg_labels);
+  grm_args_push(args, "y_labels", "nS", n_yy_pos_neg, yy_pos_neg_labels);
   grm_plot(args);
   sleep(3);
 
@@ -214,12 +224,12 @@ int main(void)
   grm_args_push(inner_series[2], "y", "nD", 1, inner_yy2_3);
 
   grm_args_push(series[0], "y", "nD", n_yy, yy1);
-  grm_args_push(series[0], "ylabels", "nS", n_yy, yy1_labels);
+  grm_args_push(series[0], "y_labels", "nS", n_yy, yy1_labels);
   grm_args_push(series[1], "inner_series", "nA", INNER_N_SERIES, inner_series);
   /* ylabels for series containing inner_series can alternatively be put in each inner_series */
-  grm_args_push(series[1], "ylabels", "nS", n_yy + 1, yy2_labels_for_inner);
+  grm_args_push(series[1], "y_labels", "nS", n_yy + 1, yy2_labels_for_inner);
   grm_args_push(series[2], "y", "nD", n_yy, yy3);
-  grm_args_push(series[2], "ylabels", "nS", n_yy, yy3_labels);
+  grm_args_push(series[2], "y_labels", "nS", n_yy, yy3_labels);
 
   grm_args_push(args, "kind", "s", "barplot");
   grm_args_push(args, "style", "s", "lined");

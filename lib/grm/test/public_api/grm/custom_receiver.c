@@ -54,7 +54,7 @@ int test_recv(void)
 
   if ((args = grm_recv(handle, NULL)) == NULL)
     {
-      grm_args_delete(handle);
+      grm_close(handle);
       return 2;
     }
 

@@ -40,16 +40,16 @@ static void test_plot(void)
 
   error = grm_args_new();
   grm_args_push(error, "relative", "nDD", NBINS, errors[0], errors[1]);
-  grm_args_push(error, "upwardscap_color", "i", 2);
-  grm_args_push(error, "downwardscap_color", "i", 3);
-  grm_args_push(error, "errorbar_color", "i", 4);
+  grm_args_push(error, "upwards_cap_color", "i", 2);
+  grm_args_push(error, "downwards_cap_color", "i", 3);
+  grm_args_push(error, "error_bar_color", "i", 4);
 
   args = grm_args_new();
   grm_args_push(args, "x", "nD", n, plot);
   grm_args_push(args, "weights", "nD", n, weights);
   grm_args_push(args, "error", "a", error);
   grm_args_push(args, "kind", "s", "hist");
-  grm_args_push(args, "nbins", "i", NBINS);
+  grm_args_push(args, "num_bins", "i", NBINS);
   /* Color as a RGB-list */
   grm_args_push(args, "bar_color", "ddd", 0., 0., 1.);
   grm_args_push(args, "edge_color", "ddd", 1., 0., 0.);

@@ -60,6 +60,12 @@ grm_error_t memwriterReplace(Memwriter *memwriter, int index, int count, const c
   int replacement_str_len = (replacement_str != NULL) ? strlen(replacement_str) : 0;
   grm_error_t error = GRM_ERROR_NONE;
 
+  /* Do not touch anything outside of the written content, otherwise the unsigned size calculations below underflow */
+  if (index < 0 || count < 0 || (size_t)index > memwriter->size || (size_t)count > memwriter->size - index)
+    {
+      return GRM_ERROR_INVALID_ARGUMENT;
+    }
+
   if ((replacement_str_len > count) &&
       (error = memwriterEnsureBuf(memwriter, replacement_str_len - count)) != GRM_ERROR_NONE)
     {

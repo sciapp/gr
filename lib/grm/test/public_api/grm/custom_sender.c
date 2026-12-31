@@ -31,12 +31,13 @@ cleanup:
     {
       error = 1;
     }
-  return error;
+  return !error; /* A non-zero value is expected on success */
 }
 
 static int test_send_ref(void)
 {
   void *handle;
+  int success = 1;
 
   printf("writing data...");
   fflush(stdout);
@@ -48,16 +49,23 @@ static int test_send_ref(void)
       return 1;
     }
 
-  grm_send_ref(handle, "series", 'O', "[", n_series);
-  grm_send_ref(handle, "x", 'D', plots[0][0], n_points);
-  grm_send_ref(handle, "y", 'D', plots[0][1], n_points);
-  grm_send_ref(handle, NULL, 'O', ",", 0);
-  grm_send_ref(handle, "x", 'D', plots[1][0], n_points);
-  grm_send_ref(handle, "y", 'D', plots[1][1], n_points);
-  grm_send_ref(handle, NULL, 'O', "]", 0);
-  grm_send_ref(handle, "labels", 'S', labels, n_series);
-  grm_send_ref(handle, "kind", 's', "line", 0);
-  grm_send_ref(handle, NULL, '\0', NULL, 0);
+  success = grm_send_ref(handle, "series", 'O', "[", n_series) && success;
+  success = grm_send_ref(handle, "x", 'D', plots[0][0], n_points) && success;
+  success = grm_send_ref(handle, "y", 'D', plots[0][1], n_points) && success;
+  success = grm_send_ref(handle, NULL, 'O', ",", 0) && success;
+  success = grm_send_ref(handle, "x", 'D', plots[1][0], n_points) && success;
+  success = grm_send_ref(handle, "y", 'D', plots[1][1], n_points) && success;
+  success = grm_send_ref(handle, NULL, 'O', "]", 0) && success;
+  success = grm_send_ref(handle, "labels", 'S', labels, n_series) && success;
+  success = grm_send_ref(handle, "kind", 's', "line", 0) && success;
+  success = grm_send_ref(handle, NULL, '\0', NULL, 0) && success;
+
+  if (!success)
+    {
+      fprintf(stderr, "Sending data failed.\n");
+      grm_close(handle);
+      return 2;
+    }
 
   printf("\twritten\n");
 

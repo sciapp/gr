@@ -298,6 +298,7 @@ char *grm_dump_json_str(void)
   static Memwriter *memwriter = NULL;
   char *result;
 
+  if (plotInitStaticVariables() != GRM_ERROR_NONE) return "";
   if (memwriter == NULL) memwriter = memwriterNew();
   /* toJsonWriteArgs(memwriter, global_root_args); */
   toJsonWriteArgs(memwriter, active_plot_args);
@@ -315,6 +316,7 @@ char *grm_dump_json_str(void)
 
 char *grm_dump_html(char *plot_id)
 {
+  if (plotInitStaticVariables() != GRM_ERROR_NONE) return "";
   return grm_dump_html_args(plot_id, active_plot_args);
 }
 

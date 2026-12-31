@@ -943,7 +943,7 @@ void prePolarHistogram(const std::shared_ptr<GRM::Element> &plot_elem, const std
       if (series->hasAttribute("num_bins")) num_bins = static_cast<int>(series->getAttribute("num_bins"));
       if (!series->hasAttribute("num_bins") || num_bins <= 0 || num_bins > 200)
         {
-          num_bins = grm_min(12, (int)(length / 2.0) - 1);
+          num_bins = grm_max(1, grm_min(12, (int)(length / 2.0) - 1));
           series->setAttribute("num_bins", static_cast<int>(num_bins));
         }
 
@@ -3352,8 +3352,9 @@ void processDrawGraphics(const std::shared_ptr<GRM::Element> &element, const std
   auto key = static_cast<std::string>(element->getAttribute("data"));
   auto data_vec = GRM::get<std::vector<int>>((*context)[key]);
 
-  char_vec.reserve(data_vec.size());
+  char_vec.reserve(data_vec.size() + 1);
   for (int i : data_vec) char_vec.push_back((char)i);
+  char_vec.push_back('\0');
   char *data_p = &(char_vec[0]);
   applyMoveTransformation(element);
 
@@ -7139,7 +7140,8 @@ void processHeatmap(const std::shared_ptr<GRM::Element> &element, const std::sha
         {
           for (j = 0; j < cols; j++)
             {
-              new_z_vec[j + i * cols] = z_vec[(x_offset + j) + (y_offset + i) * (cols + x_offset)];
+              auto z_index = (x_offset + j) + (y_offset + i) * (cols + x_offset);
+              new_z_vec[j + i * cols] = z_index < z_vec.size() ? z_vec[z_index] : NAN;
             }
         }
       z_vec = new_z_vec;
@@ -7168,6 +7170,10 @@ void processHeatmap(const std::shared_ptr<GRM::Element> &element, const std::sha
                        (y_vec.empty() || isEquidistantArray(rows, &(y_vec[0])));
   if (!is_uniform_heatmap && (x_vec.empty() || y_vec.empty()))
     throw NotFoundError("Heatmap series is missing x- or y-data or the data has to be uniform.\n");
+  if (cols < 1 || rows < 1) throw std::length_error("For heatmap series x-, y- and z-data must not be empty.\n");
+  /* The coordinates are the edges of the cells if the data is nonuniform */
+  if (static_cast<size_t>(is_uniform_heatmap ? cols : cols - 1) * (is_uniform_heatmap ? rows : rows - 1) > z_length)
+    throw std::length_error("For heatmap series z-data must have a value for each cell.\n");
 
   auto id = static_cast<int>(global_root->getAttribute("_id"));
   global_root->setAttribute("_id", id + 1);
@@ -7490,6 +7496,7 @@ void processHexbin(const std::shared_ptr<GRM::Element> &element, const std::shar
       y_p = tmp;
     }
   const hexbin_2pass_t *hexbin_context = gr_hexbin_2pass(x_length, x_p, y_p, nbins, nullptr);
+  if (hexbin_context == nullptr) throw std::length_error("For Hexbin the number of points is too small.\n");
   double c_min = 0.0, c_max = hexbin_context->cntmax;
   std::ostringstream get_address;
   get_address << hexbin_context;
@@ -8887,7 +8894,7 @@ void processPolarHeatmap(const std::shared_ptr<GRM::Element> &element, const std
   unsigned int i, cols, rows, z_length;
   double theta_min, theta_max, r_min, r_max, z_min, z_max, c_min, c_max, zv;
   double theta_range_min, theta_range_max, r_range_min, r_range_max, z_range_min, z_range_max;
-  bool is_uniform_heatmap, z_range = false, transform = false, r_log = false;
+  bool is_uniform_heatmap, theta_range = false, r_range = false, z_range = false, transform = false, r_log = false;
   std::vector<int> data;
   std::vector<double> theta_vec, r_vec, z_vec;
   DelValues del = DelValues::UPDATE_WITHOUT_DEFAULT;
@@ -8935,6 +8942,7 @@ void processPolarHeatmap(const std::shared_ptr<GRM::Element> &element, const std
   if (element->hasAttribute("theta_range_min") && element->hasAttribute("theta_range_max"))
     {
       transform = true;
+      theta_range = true;
       theta_range_min = static_cast<double>(element->getAttribute("theta_range_min"));
       theta_range_max = static_cast<double>(element->getAttribute("theta_range_max"));
       if (theta_range_max <= 2 * M_PI) convert = 180.0 / M_PI;
@@ -8942,6 +8950,7 @@ void processPolarHeatmap(const std::shared_ptr<GRM::Element> &element, const std
   if (element->hasAttribute("r_range_min") && element->hasAttribute("r_range_max"))
     {
       transform = true;
+      r_range = true;
       r_range_min = static_cast<double>(element->getAttribute("r_range_min"));
       r_range_max = static_cast<double>(element->getAttribute("r_range_max"));
     }
@@ -8976,6 +8985,22 @@ void processPolarHeatmap(const std::shared_ptr<GRM::Element> &element, const std
 
   if (!is_uniform_heatmap && (theta_vec.empty() || r_vec.empty()))
     throw NotFoundError("Polar-heatmap series is missing theta- or r-data or the data has to be uniform.\n");
+  if (cols < 1 || rows < 1)
+    throw std::length_error("For polar-heatmap series theta-, r- and z-data must not be empty.\n");
+  if (static_cast<size_t>(cols) * rows > z_length)
+    throw std::length_error("For polar-heatmap series z-data must have a value for each cell.\n");
+
+  /* Without a given range the data is not transformed, missing coordinates cover the complete central region */
+  if (!theta_range)
+    {
+      theta_range_min = theta_vec.empty() ? 0.0 : theta_vec[0];
+      theta_range_max = theta_vec.empty() ? 360.0 : theta_vec[cols - 1];
+    }
+  if (!r_range)
+    {
+      r_range_min = r_vec.empty() ? 0.0 : r_vec[0];
+      r_range_max = r_vec.empty() ? static_cast<double>(central_region->getAttribute("r_max")) : r_vec[rows - 1];
+    }
 
   if (theta_vec.empty())
     {
@@ -9157,6 +9182,9 @@ void processPolarHeatmap(const std::shared_ptr<GRM::Element> &element, const std
   else
     {
       if (central_region->hasAttribute("r_max")) r_max = static_cast<double>(central_region->getAttribute("r_max"));
+      /* The coordinates are only given by their ranges, calculate the values which are needed for the cells */
+      if (theta_vec.empty()) linSpace(theta_min, theta_max, static_cast<int>(cols), theta_vec);
+      if (r_vec.empty()) linSpace(r_min, r_max, static_cast<int>(rows), r_vec);
       if (theta_vec[cols - 1] <= 2 * M_PI) convert = 180.0 / M_PI;
 
       std::vector<double> radial(rows), theta(cols);

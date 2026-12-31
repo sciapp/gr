@@ -1,6 +1,5 @@
 #include <iostream>
 #include <limits>
-#include <sstream>
 #include "args_int.h"
 #include <grm/layout_error.hxx>
 #include "grm/layout.hxx"
@@ -392,19 +391,20 @@ void Grid::setElement(Slice *slice, GridElement *element)
 void Grid::setElement(Slice *slice, grm_args_t *plot_args)
 {
   GridElement *element = nullptr;
-  const char *grid_element_address = nullptr;
-  if (grm_args_values(plot_args, "grid_element", "s", &grid_element_address))
+  /* If the args container is already part of this grid, move the existing element (and keep its size attributes) */
+  for (const auto &element_and_position : element_to_position)
     {
-      element = reinterpret_cast<GridElement *>(std::stoi(grid_element_address));
+      if (element_and_position.first != nullptr && element_and_position.first->plot_args == plot_args)
+        {
+          element = element_and_position.first;
+          break;
+        }
     }
-  else
+  if (element == nullptr)
     {
       element = new GridElement();
       element->plot_args = plot_args;
     }
-  std::stringstream address_stream;
-  address_stream << element;
-  grm_args_push(plot_args, "grid_element", "s", address_stream.str().c_str());
   setElement(slice, element);
 }
 

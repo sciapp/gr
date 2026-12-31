@@ -71,7 +71,7 @@ static void test_heatmap(void)
   printf("plot a heatmap with z only\n");
   args = grm_args_new();
   grm_args_push(args, "z", "nD", X_DIM * Y_DIM, z);
-  grm_args_push(args, "z_dims", "ii", Y_DIM, X_DIM);
+  grm_args_push(args, "z_dims", "ii", X_DIM, Y_DIM);
   grm_args_push(args, "kind", "s", "heatmap");
   grm_plot(args);
 
@@ -83,10 +83,10 @@ static void test_heatmap(void)
   printf("plot a heatmap with z only (but with limits)\n");
   args = grm_args_new();
   grm_args_push(args, "z", "nD", X_DIM * Y_DIM, z);
-  grm_args_push(args, "z_dims", "ii", Y_DIM, X_DIM);
+  grm_args_push(args, "z_dims", "ii", X_DIM, Y_DIM);
   grm_args_push(args, "kind", "s", "heatmap");
-  grm_args_push(args, "xrange", "dd", -2.0, 2.0);
-  grm_args_push(args, "yrange", "dd", 0.0, M_PI);
+  grm_args_push(args, "x_range", "dd", -2.0, 2.0);
+  grm_args_push(args, "y_range", "dd", 0.0, M_PI);
   grm_plot(args);
 
   printf("Press any key to continue...\n");
@@ -99,10 +99,10 @@ static void test_heatmap(void)
   grm_args_push(args, "x", "nD", X_DIM, x);
   grm_args_push(args, "y", "nD", Y_DIM, y);
   grm_args_push(args, "z", "nD", X_DIM * Y_DIM, z);
-  grm_args_push(args, "z_dims", "ii", Y_DIM, X_DIM);
+  grm_args_push(args, "z_dims", "ii", X_DIM, Y_DIM);
   grm_args_push(args, "kind", "s", "heatmap");
-  grm_args_push(args, "xrange", "dd", -3.0, 3.0);
-  grm_args_push(args, "yrange", "dd", -1.0, M_PI + 1.0);
+  grm_args_push(args, "x_range", "dd", -3.0, 3.0);
+  grm_args_push(args, "y_range", "dd", -1.0, M_PI + 1.0);
   grm_plot(args);
 
   printf("Press any key to continue...\n");
@@ -114,14 +114,14 @@ static void test_heatmap(void)
   args = grm_args_new();
   series[0] = grm_args_new();
   grm_args_push(series[0], "z", "nD", X_DIM * Y_DIM, z);
-  grm_args_push(series[0], "z_dims", "ii", Y_DIM, X_DIM);
-  grm_args_push(series[0], "xrange", "dd", -4.25, -0.25);
-  grm_args_push(series[0], "yrange", "dd", 0.0, M_PI);
+  grm_args_push(series[0], "z_dims", "ii", X_DIM, Y_DIM);
+  grm_args_push(series[0], "x_range", "dd", -4.25, -0.25);
+  grm_args_push(series[0], "y_range", "dd", 0.0, M_PI);
   series[1] = grm_args_new();
   grm_args_push(series[1], "z", "nD", X_DIM * Y_DIM, z);
-  grm_args_push(series[1], "z_dims", "ii", Y_DIM, X_DIM);
-  grm_args_push(series[1], "xrange", "dd", 0.25, 4.25);
-  grm_args_push(series[1], "yrange", "dd", 0.0, M_PI);
+  grm_args_push(series[1], "z_dims", "ii", X_DIM, Y_DIM);
+  grm_args_push(series[1], "x_range", "dd", 0.25, 4.25);
+  grm_args_push(series[1], "y_range", "dd", 0.0, M_PI);
   grm_args_push(args, "kind", "s", "heatmap");
   grm_args_push(args, "series", "nA", 2, series);
   grm_plot(args);

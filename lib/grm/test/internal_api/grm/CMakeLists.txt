@@ -6,7 +6,10 @@ set(
   EXECUTABLE_SOURCES
   args_automatic_array_conversion.c
   bson_serialize_deserialize.c
+  custom_transport.c
   get_compatible_format.c
+  grid_args.c
+  plot_errors.c
   datatype/string_array_map.c
   escape_minus.cxx
   id_pool.cxx
