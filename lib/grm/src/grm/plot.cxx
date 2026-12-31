@@ -17,6 +17,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <variant>
 
 #ifdef __unix__
@@ -72,6 +73,12 @@ typedef png_infop png_inforp;
 #include "plot_int.h"
 #include "grm/layout.hxx"
 #include "utilcpp_int.hxx"
+
+#include "exception_int.hxx"
+#include "grm/layout_error.hxx"
+#include <grm/dom_render/gr_max_context_reached_error.hxx>
+#include <grm/dom_render/invalid_value_error.hxx>
+#include <grm/dom_render/not_found_error.hxx>
 
 extern "C" {
 
@@ -197,6 +204,8 @@ EventQueue *event_queue = nullptr;
 static const char *alias_to_kind[][2] = {
     {"hist", "histogram"},
     {"plot3", "line3"},
+    /* `plotHeatmap` creates a heatmap series which detects nonuniform data by itself */
+    {"nonuniform_heatmap", "heatmap"},
 };
 
 /* ~~~~~~~~~~~~~~~~~~~~~~~~~ kind to func ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
@@ -5249,6 +5258,59 @@ int grm_get_error_code()
 }
 } /* end of extern "C" */
 
+grm_error_t handleException(const char *function_name) noexcept
+{
+  grm_error_t error = GRM_ERROR_INTERNAL;
+  std::string message = "unknown exception";
+
+  try
+    {
+      throw;
+    }
+  catch (const std::bad_alloc &e)
+    {
+      error = GRM_ERROR_MALLOC;
+      message = e.what();
+    }
+  catch (const GRM::InvalidArgument &e)
+    {
+      error = e.getErrorNumber();
+      message = e.what();
+    }
+  catch (const ::NotFoundError &e)
+    {
+      error = GRM_ERROR_PLOT_MISSING_DATA;
+      message = e.what();
+    }
+  catch (const ::InvalidValueError &e)
+    {
+      error = GRM_ERROR_INVALID_ARGUMENT;
+      message = e.what();
+    }
+  catch (const GRMaxContextReachedError &e)
+    {
+      message = e.what();
+    }
+  catch (const std::length_error &e)
+    {
+      error = GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH;
+      message = e.what();
+    }
+  catch (const std::exception &e)
+    {
+      message = e.what();
+    }
+  catch (...)
+    {
+    }
+
+  while (!message.empty() && message.back() == '\n') message.pop_back();
+  fprintf(stderr, "%s: %s\n", function_name, message.c_str());
+  error_code = error;
+
+  return error;
+}
+
 /* ------------------------- dump ----------------------------------------------------------------------------------- */
 
 /*!
@@ -6372,72 +6434,78 @@ extern "C" {
  * \return 1 on success, 0 on failure.
  */
 int grm_load_graphics_tree(FILE *file)
-{
-  using namespace XERCES_CPP_NAMESPACE;
-
-  if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
-
-  gr_setscale(0); // TODO: Check why scale is not restored after a render call in `render.cxx` automatically
-
-  std::string schema_filepath{getMergedSchemaFilepath()};
-
-  try
-    {
-      XMLPlatformUtils::Initialize();
-    }
-  catch (const XMLException &e)
-    {
-      std::cerr << "Error during initialization! :\n" << TranscodeToUtf8Str(e.getMessage()) << std::endl;
-      return 0;
-    }
-
-  bool auto_update;
-  global_render->getAutoUpdate(&auto_update);
-  global_render->setAutoUpdate(false);
-
-  XMLSize_t error_count = 0;
+try
   {
-    auto parser =
-        std::unique_ptr<SAX2XMLReaderImpl>(static_cast<SAX2XMLReaderImpl *>(XMLReaderFactory::createXMLReader()));
+    using namespace XERCES_CPP_NAMESPACE;
 
-    // Activate validation
-    parser->setFeature(XMLUni::fgSAX2CoreValidation, true);
-    parser->setFeature(XMLUni::fgXercesDynamic, false);
-    parser->setFeature(XMLUni::fgXercesSchema, true);
-    parser->setFeature(XMLUni::fgXercesSchemaFullChecking, true);
-    auto schema_filepath_transcoder =
-        TranscodeFromStr(reinterpret_cast<const XMLByte *>(schema_filepath.c_str()), schema_filepath.length(), "UTF-8");
-    parser->setProperty(XMLUni::fgXercesSchemaExternalNoNameSpaceSchemaLocation,
-                        (void *)schema_filepath_transcoder.str());
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
+
+    gr_setscale(0); // TODO: Check why scale is not restored after a render call in `render.cxx` automatically
+
+    std::string schema_filepath{getMergedSchemaFilepath()};
 
     try
       {
-        GraphicsTreeParseHandler handler(*global_render->getContext());
-        parser->setPSVIHandler(&handler);
-        parser->setContentHandler(&handler);
-        parser->setLexicalHandler(&handler);
-        parser->setErrorHandler(static_cast<SaxErrorHandler *>(&handler));
-        parser->parse(FileInputSource(file));
-        error_count = parser->getErrorCount();
-      }
-    catch (const OutOfMemoryException &)
-      {
-        std::cerr << "OutOfMemoryException" << std::endl;
+        XMLPlatformUtils::Initialize();
       }
     catch (const XMLException &e)
       {
-        std::cerr << "\nAn error occurred\n  Error: " << TranscodeToUtf8Str(e.getMessage()) << "\n" << std::endl;
+        std::cerr << "Error during initialization! :\n" << TranscodeToUtf8Str(e.getMessage()) << std::endl;
+        return 0;
       }
 
-  } // `parser` must be freed before `XMLPlatformUtils::Terminate()` is called
+    bool auto_update;
+    global_render->getAutoUpdate(&auto_update);
+    global_render->setAutoUpdate(false);
 
-  XMLPlatformUtils::Terminate();
+    XMLSize_t error_count = 0;
+    {
+      auto parser =
+          std::unique_ptr<SAX2XMLReaderImpl>(static_cast<SAX2XMLReaderImpl *>(XMLReaderFactory::createXMLReader()));
 
-  edit_figure = global_render->getActiveFigure();
-  global_render->setAutoUpdate(auto_update);
+      // Activate validation
+      parser->setFeature(XMLUni::fgSAX2CoreValidation, true);
+      parser->setFeature(XMLUni::fgXercesDynamic, false);
+      parser->setFeature(XMLUni::fgXercesSchema, true);
+      parser->setFeature(XMLUni::fgXercesSchemaFullChecking, true);
+      auto schema_filepath_transcoder = TranscodeFromStr(reinterpret_cast<const XMLByte *>(schema_filepath.c_str()),
+                                                         schema_filepath.length(), "UTF-8");
+      parser->setProperty(XMLUni::fgXercesSchemaExternalNoNameSpaceSchemaLocation,
+                          (void *)schema_filepath_transcoder.str());
 
-  return error_count == 0;
-}
+      try
+        {
+          GraphicsTreeParseHandler handler(*global_render->getContext());
+          parser->setPSVIHandler(&handler);
+          parser->setContentHandler(&handler);
+          parser->setLexicalHandler(&handler);
+          parser->setErrorHandler(static_cast<SaxErrorHandler *>(&handler));
+          parser->parse(FileInputSource(file));
+          error_count = parser->getErrorCount();
+        }
+      catch (const OutOfMemoryException &)
+        {
+          std::cerr << "OutOfMemoryException" << std::endl;
+        }
+      catch (const XMLException &e)
+        {
+          std::cerr << "\nAn error occurred\n  Error: " << TranscodeToUtf8Str(e.getMessage()) << "\n" << std::endl;
+        }
+
+    } // `parser` must be freed before `XMLPlatformUtils::Terminate()` is called
+
+    XMLPlatformUtils::Terminate();
+
+    edit_figure = global_render->getActiveFigure();
+    global_render->setAutoUpdate(auto_update);
+
+    return error_count == 0;
+  }
+catch (...)
+  {
+    handleException("grm_load_graphics_tree");
+    return 0;
+  }
 }
 
 /*!
@@ -6763,26 +6831,34 @@ static bool discardAttributeFilter(const std::string &attribute_name, const GRM:
 } // namespace internal
 
 void grm_dump_graphics_tree(FILE *f)
-{
-  internal::RestoreBackupAttributeFilter restore_backup_attribute_filter;
-  const unsigned int indent = 2;
-  // Use a lambda around `restore_backup_attribute_filter` to make sure it is used by reference.
-  fprintf(f, "%s",
-          toXML(global_root,
-                GRM::SerializerOptions{std::string(indent, ' '),
-                                       GRM::SerializerOptions::InternalAttributesFormat::OBFUSCATED},
-                [&restore_backup_attribute_filter](const std::string &attribute_name, const GRM::Element &element,
-                                                   std::optional<std::string> &new_attribute_name) -> bool {
-                  return restore_backup_attribute_filter(attribute_name, element, new_attribute_name) &&
-                         internal::discardAttributeFilter(attribute_name, element);
-                })
-              .c_str());
-  dumpContextAsXmlComment(f, &restore_backup_attribute_filter.contextKeysToDiscard());
-}
+try
+  {
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return;
+    internal::RestoreBackupAttributeFilter restore_backup_attribute_filter;
+    const unsigned int indent = 2;
+    // Use a lambda around `restore_backup_attribute_filter` to make sure it is used by reference.
+    fprintf(f, "%s",
+            toXML(global_root,
+                  GRM::SerializerOptions{std::string(indent, ' '),
+                                         GRM::SerializerOptions::InternalAttributesFormat::OBFUSCATED},
+                  [&restore_backup_attribute_filter](const std::string &attribute_name, const GRM::Element &element,
+                                                     std::optional<std::string> &new_attribute_name) -> bool {
+                    return restore_backup_attribute_filter(attribute_name, element, new_attribute_name) &&
+                           internal::discardAttributeFilter(attribute_name, element);
+                  })
+                .c_str());
+    dumpContextAsXmlComment(f, &restore_backup_attribute_filter.contextKeysToDiscard());
+  }
+catch (...)
+  {
+    handleException("grm_dump_graphics_tree");
+  }
 
 unsigned int grm_max_plot_id(void)
 {
   unsigned int args_array_length = 0;
+
+  if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
 
   if (grm_args_first_value(global_root_args, "plots", "A", nullptr, &args_array_length)) --args_array_length;
 
@@ -6790,24 +6866,31 @@ unsigned int grm_max_plot_id(void)
 }
 
 char *grm_dump_graphics_tree_str(void)
-{
-  internal::RestoreBackupAttributeFilter restore_backup_attribute_filter;
-  // Use a lambda around `restore_backup_attribute_filter` to make sure it is used by reference.
-  std::string graphics_tree_str =
-      toXML(global_root, GRM::SerializerOptions{"", GRM::SerializerOptions::InternalAttributesFormat::OBFUSCATED},
-            [&restore_backup_attribute_filter](const std::string &attribute_name, const GRM::Element &element,
-                                               std::optional<std::string> &new_attribute_name) -> bool {
-              return restore_backup_attribute_filter(attribute_name, element, new_attribute_name) &&
-                     internal::discardAttributeFilter(attribute_name, element);
-            });
-  char *context_cstr = dumpContextAsXmlCommentStr(&restore_backup_attribute_filter.contextKeysToDiscard());
-  char *graphics_tree_with_context_cstr =
-      static_cast<char *>(malloc(graphics_tree_str.length() + strlen(context_cstr) + 1));
-  strcpy(graphics_tree_with_context_cstr, graphics_tree_str.c_str());
-  strcpy(graphics_tree_with_context_cstr + graphics_tree_str.length(), context_cstr);
-  free(context_cstr);
-  return graphics_tree_with_context_cstr;
-}
+try
+  {
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return nullptr;
+    internal::RestoreBackupAttributeFilter restore_backup_attribute_filter;
+    // Use a lambda around `restore_backup_attribute_filter` to make sure it is used by reference.
+    std::string graphics_tree_str =
+        toXML(global_root, GRM::SerializerOptions{"", GRM::SerializerOptions::InternalAttributesFormat::OBFUSCATED},
+              [&restore_backup_attribute_filter](const std::string &attribute_name, const GRM::Element &element,
+                                                 std::optional<std::string> &new_attribute_name) -> bool {
+                return restore_backup_attribute_filter(attribute_name, element, new_attribute_name) &&
+                       internal::discardAttributeFilter(attribute_name, element);
+              });
+    char *context_cstr = dumpContextAsXmlCommentStr(&restore_backup_attribute_filter.contextKeysToDiscard());
+    char *graphics_tree_with_context_cstr =
+        static_cast<char *>(malloc(graphics_tree_str.length() + strlen(context_cstr) + 1));
+    strcpy(graphics_tree_with_context_cstr, graphics_tree_str.c_str());
+    strcpy(graphics_tree_with_context_cstr + graphics_tree_str.length(), context_cstr);
+    free(context_cstr);
+    return graphics_tree_with_context_cstr;
+  }
+catch (...)
+  {
+    handleException("grm_dump_graphics_tree_str");
+    return nullptr;
+  }
 
 int grm_merge(const grm_args_t *args)
 {
@@ -6885,6 +6968,143 @@ void normalizeKinds(grm_args_t *subplot_args)
   grm_args_push(subplot_args, "kind", "nS", kinds_len, normalized_kinds.data());
 }
 
+/*!
+ * \brief Check if a series contains all data which is needed for a kind.
+ *
+ * The plot functions copy the data and the render functions read it without further checks. Therefore, incomplete data
+ * must be rejected before anything is added to the graphics tree.
+ *
+ * \param[in] kind The kind of the series.
+ * \param[in] series The argument container of the series.
+ * \return `GRM_ERROR_NONE` if the data is complete, otherwise `GRM_ERROR_PLOT_MISSING_DATA` (a required key is missing
+ * or empty), `GRM_ERROR_PLOT_MISSING_DIMENSIONS` (the shape of the data is unknown) or
+ *         `GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH` (the lengths do not fit together).
+ */
+static grm_error_t plotCheckRequiredData(const char *kind, const grm_args_t *series)
+{
+  /* `barplot` is missing in this table because `plotBarplot` checks its various data formats itself */
+  static const std::unordered_map<std::string, std::vector<const char *>> kind_to_required_keys = {
+      {"line", {"y"}},
+      {"stairs", {"x", "y"}},
+      {"scatter", {"x", "y"}},
+      {"stem", {"x", "y"}},
+      {"hexbin", {"x", "y"}},
+      {"shade", {"x", "y"}},
+      {"quiver", {"x", "y", "u", "v"}},
+      {"histogram", {"x"}},
+      {"pie", {"x"}},
+      {"contour", {"x", "y", "z"}},
+      {"contourf", {"x", "y", "z"}},
+      {"tricontour", {"x", "y", "z"}},
+      {"trisurface", {"x", "y", "z"}},
+      {"wireframe", {"x", "y", "z"}},
+      {"line3", {"x", "y", "z"}},
+      {"scatter3", {"x", "y", "z"}},
+      {"marginal_heatmap", {"x", "y", "z"}},
+      {"molecule", {"x", "y", "z"}},
+      {"heatmap", {"z"}},
+      {"surface", {"z"}},
+      {"polar_heatmap", {"z"}},
+      {"nonuniform_polar_heatmap", {"z"}},
+      {"imshow", {"c"}},
+      {"isosurface", {"c"}},
+      {"volume", {"c"}},
+      {"polar_line", {"theta", "r"}},
+      {"polar_scatter", {"theta", "r"}},
+  };
+  /* These kinds draw an empty plot if the data is given but empty */
+  const bool empty_data_allowed = strEqualsAny(kind, "scatter", "scatter3", "shade", "stem", "wireframe");
+  /* Get the length of an array or -1 if it does not exist */
+  auto get_length = [series](const char *key, const char *format = "D") -> long long {
+    unsigned int length;
+    return grm_args_first_value(series, key, format, nullptr, &length) ? static_cast<long long>(length) : -1;
+  };
+  auto is_missing = [&](const char *key, const char *format = "D") {
+    if (get_length(key, format) >= (empty_data_allowed ? 0 : 1)) return false;
+    logger((stderr, "The data \"%s\" is missing for the kind \"%s\"\n", key, kind));
+    return true;
+  };
+
+  auto required_keys = kind_to_required_keys.find(kind);
+  if (required_keys != kind_to_required_keys.end())
+    {
+      for (const auto *key : required_keys->second) returnErrorIf(is_missing(key), GRM_ERROR_PLOT_MISSING_DATA);
+    }
+  const auto x_length = get_length("x"), y_length = get_length("y"), z_length = get_length("z");
+
+  if (strcmp(kind, "molecule") == 0)
+    {
+      returnErrorIf(is_missing("molecule_symbols", "S"), GRM_ERROR_PLOT_MISSING_DATA);
+    }
+  else if (strcmp(kind, "polar_histogram") == 0)
+    {
+      /* `theta` contains integers if it is a list of bin counts */
+      int is_bin_counts;
+      returnErrorIf(is_missing("theta", grm_args_values(series, "bin_counts", "i", &is_bin_counts) ? "I" : "D"),
+                    GRM_ERROR_PLOT_MISSING_DATA);
+    }
+  else if (strcmp(kind, "stem") == 0)
+    {
+      returnErrorIf(x_length != y_length, GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+    }
+  else if (strEqualsAny(kind, "tricontour", "trisurface"))
+    {
+      returnErrorIf(x_length != y_length || x_length != z_length, GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+    }
+  else if (strcmp(kind, "quiver") == 0)
+    {
+      returnErrorIf(get_length("u") != x_length * y_length || get_length("v") != x_length * y_length,
+                    GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+    }
+  else if (strcmp(kind, "marginal_heatmap") == 0)
+    {
+      returnErrorIf(z_length < x_length * y_length, GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+    }
+  else if (strEqualsAny(kind, "contour", "contourf"))
+    {
+      /* Either a list of points or a grid */
+      returnErrorIf(!(x_length == y_length && x_length == z_length) &&
+                        (z_length != x_length * y_length || x_length < 2 || y_length < 2),
+                    GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+    }
+  else if (strEqualsAny(kind, "imshow", "isosurface", "volume"))
+    {
+      const int *dims;
+      unsigned int number_of_dims;
+      long long size = 1;
+      returnErrorIf(!grm_args_first_value(series, "c_dims", "I", &dims, &number_of_dims),
+                    GRM_ERROR_PLOT_MISSING_DIMENSIONS);
+      returnErrorIf(number_of_dims != (strcmp(kind, "imshow") == 0 ? 2 : 3), GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+      for (unsigned int i = 0; i < number_of_dims; ++i)
+        {
+          returnErrorIf(dims[i] < 1, GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+          size *= dims[i];
+        }
+      returnErrorIf(get_length("c") != size, GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+    }
+  else if (strEqualsAny(kind, "heatmap", "surface", "polar_heatmap", "nonuniform_polar_heatmap"))
+    {
+      /* The shape of `z` is given by the coordinates or by `z_dims` if there are no coordinates */
+      const bool is_polar = strEqualsAny(kind, "polar_heatmap", "nonuniform_polar_heatmap");
+      const auto cols = is_polar ? get_length("theta") : x_length, rows = is_polar ? get_length("r") : y_length;
+      int z_cols, z_rows;
+      const bool has_z_dims = grm_args_values(series, "z_dims", "ii", &z_cols, &z_rows);
+
+      returnErrorIf(cols == 0 || rows == 0, GRM_ERROR_PLOT_MISSING_DATA);
+      returnErrorIf(cols < 0 && rows < 0 && !has_z_dims, GRM_ERROR_PLOT_MISSING_DIMENSIONS);
+      returnErrorIf(has_z_dims && (z_cols < 1 || z_rows < 1), GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+      returnErrorIf(strcmp(kind, "surface") == 0 && !has_z_dims && cols > 0 && rows > 0 && z_length != cols * rows &&
+                        !(cols == rows && cols == z_length),
+                    GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+      /* `plotSurface` prefers `z_dims` over the length of the coordinates */
+      returnErrorIf(strcmp(kind, "surface") == 0 && has_z_dims &&
+                        ((cols > 0 && z_cols > cols) || (rows > 0 && z_rows > rows)),
+                    GRM_ERROR_PLOT_COMPONENT_LENGTH_MISMATCH);
+    }
+
+  return GRM_ERROR_NONE;
+}
+
 int plotProcessSubplotArgs(grm_args_t *subplot_args)
 {
   PlotFunc plot_func;
@@ -6900,6 +7120,9 @@ int plotProcessSubplotArgs(grm_args_t *subplot_args)
   int use_grplot_changes = 0;
 
   auto group = (!current_dom_element.expired()) ? current_dom_element.lock() : edit_figure->lastChildElement();
+
+  /* These values could still be set if the last plot failed */
+  barplot_series_index = 0;
 
   normalizeKinds(subplot_args);
 
@@ -6995,7 +7218,12 @@ int plotProcessSubplotArgs(grm_args_t *subplot_args)
               grm_args_values(*current_series, "array_index", "i", &series_id);
               kind = (kinds_len > series_id) ? kinds[series_id] : kinds[0];
             }
-          if (!plotFuncMapAt(plot_func_map, kind, &plot_func)) return 0;
+          if (!plotFuncMapAt(plot_func_map, kind, &plot_func))
+            {
+              error_code = GRM_ERROR_PLOT_UNKNOWN_KIND;
+              return 0;
+            }
+          if ((error_code = plotCheckRequiredData(kind, *current_series)) != GRM_ERROR_NONE) return 0;
           series_args = *current_series;
           if ((error_code = plot_func(subplot_args)) != GRM_ERROR_NONE) return 0;
           ++current_series;
@@ -7012,414 +7240,494 @@ int plotProcessSubplotArgs(grm_args_t *subplot_args)
   return 1;
 }
 
-int grm_plot(const grm_args_t *args) // TODO: rename this method so the name displays the functionality better
+/*!
+ * \brief Check if there is an active figure which can be rendered and set the error code if not.
+ *
+ * It is no error if the last figure was removed from the graphics tree by the user.
+ */
+static bool hasFigureToRender()
 {
-  grm_args_t **current_subplot_args;
-  GRM::Grid *current_grid;
-  int tmp_size_i[2];
-  double tmp_size_d[2];
-  grm_args_ptr_t tmp_size_a[2];
-  const char *tmp_size_s[2];
-  std::string vars[2] = {"x", "y"};
-  double default_size[2] = {PLOT_DEFAULT_WIDTH, PLOT_DEFAULT_HEIGHT};
-  bool hold_figures = false, append_figures = false, figure_id_given = false;
-  int *join_plot_numbers;
-  unsigned int join_plot_numbers_size;
-  int consecutive_colorbars;
+  if (global_root->querySelectors("figure[active=1]") != nullptr || global_root->hasAttribute("_removed_children"))
+    return true;
+  error_code = GRM_ERROR_PLOT_MISSING_DATA;
+  return false;
+}
 
-  if (!grm_merge(args)) return 0;
-  int figure_id = active_plot_index - 1; // the container is 1 based, the  DOM-tree 0
+int grm_plot(const grm_args_t *args) // TODO: rename this method so the name displays the functionality better
+try
+  {
+    grm_args_t **current_subplot_args;
+    GRM::Grid *current_grid;
+    int tmp_size_i[2];
+    double tmp_size_d[2];
+    grm_args_ptr_t tmp_size_a[2];
+    const char *tmp_size_s[2];
+    std::string vars[2] = {"x", "y"};
+    double default_size[2] = {PLOT_DEFAULT_WIDTH, PLOT_DEFAULT_HEIGHT};
+    bool hold_figures = false, append_figures = false, figure_id_given = false;
+    int *join_plot_numbers;
+    unsigned int join_plot_numbers_size;
+    int consecutive_colorbars;
 
-  if (!args_changed_since_last_plot && global_render->documentElement() &&
-      (global_render->documentElement()->hasChildNodes() ||
-       global_render->documentElement()->hasAttribute("_removed_children")))
-    {
-      /*
-       * Use `grm_render` instead of `global_render->render()` because `grm_render` has additional checks in debug mode
-       */
-      grm_render();
-      return 1;
-    }
-  int temp;
-  global_render->setAutoUpdate(false);
-  if (grm_args_values(global_root_args, "hold_plots", "i", &temp)) hold_figures = temp;
-  if (grm_args_values(global_root_args, "append_plots", "i", &temp)) append_figures = temp;
+    error_code = GRM_ERROR_NONE;
+    if (!grm_merge(args)) return 0;
+    int figure_id = active_plot_index - 1; // the container is 1 based, the  DOM-tree 0
 
-  /* if plot_id is set - plot_id is getting stored different than other attributes inside the container */
-  if (last_merge_plot_id > 0)
-    {
-      figure_id = last_merge_plot_id - 1;
-      figure_id_given = true;
-    }
+    if (!args_changed_since_last_plot && global_render->documentElement() &&
+        (global_render->documentElement()->hasChildNodes() ||
+         global_render->documentElement()->hasAttribute("_removed_children")))
+      {
+        /*
+         * Use `grm_render` instead of `global_render->render()` because `grm_render` has additional checks in debug
+         * mode
+         */
+        return grm_render();
+      }
+    int temp;
+    global_render->setAutoUpdate(false);
+    if (grm_args_values(global_root_args, "hold_plots", "i", &temp)) hold_figures = temp;
+    if (grm_args_values(global_root_args, "append_plots", "i", &temp)) append_figures = temp;
 
-  /* check if given figure_id (even default 0) already exists in the render */
-  auto figure_element = global_root->querySelectors("[_figure_id=figure" + std::to_string(figure_id) + "]");
+    /* if plot_id is set - plot_id is getting stored different than other attributes inside the container */
+    if (last_merge_plot_id > 0)
+      {
+        figure_id = last_merge_plot_id - 1;
+        figure_id_given = true;
+      }
 
-  auto last_figure = global_root->hasChildNodes() ? global_root->children().back() : nullptr;
-  if (append_figures && !figure_id_given)
-    {
-      if (last_figure != nullptr && !last_figure->hasChildNodes())
-        {
-          auto figure_id_str = static_cast<std::string>(last_figure->getAttribute("_figure_id"));
-          figure_id = std::stoi(figure_id_str.substr(6)); // Remove a `figure` prefix before converting
-          last_figure->remove();
-        }
-      else
-        {
-          /* also set a not given figure_id for identification */
-          figure_id = getFreeIdFromFigureElements();
-        }
-      edit_figure = global_render->createElement("figure");
-      global_root->append(edit_figure);
-      edit_figure->setAttribute("_figure_id", "figure" + std::to_string(figure_id));
-    }
-  else
-    {
-      if (figure_element != nullptr) figure_element->remove();
-      edit_figure = global_render->createElement("figure");
-      global_root->append(edit_figure);
-      edit_figure->setAttribute("_figure_id", "figure" + std::to_string(figure_id));
-    }
-  current_dom_element.reset();
-  current_central_region_element.reset();
+    /* check if given figure_id (even default 0) already exists in the render */
+    auto figure_element = global_root->querySelectors("[_figure_id=figure" + std::to_string(figure_id) + "]");
 
-  if (grm_args_values(active_plot_args, "raw", "s", &current_subplot_args))
-    {
-      plotRaw(active_plot_args);
-      global_render->setActiveFigure(edit_figure);
-      grm_render();
-    }
-  else
-    {
-      /*
-       * active_plot_args is wrong, because this will lead to this error: we edit f.e. figure0 with the data from the
-       * edit_figure figure1, but we actually want to edit figure0 with the container-data that belong to figure0 and
-       * set figure1 afterwards as active
-       */
-      grm_args_t **args_array = nullptr;
-      unsigned int args_array_length = 0;
-      if (!grm_args_first_value(global_root_args, "plots", "A", &args_array, &args_array_length)) return 0;
-      grm_args_t *edit_plot_args = args_array[figure_id];
+    auto last_figure = global_root->hasChildNodes() ? global_root->children().back() : nullptr;
+    if (append_figures && !figure_id_given)
+      {
+        if (last_figure != nullptr && !last_figure->hasChildNodes())
+          {
+            auto figure_id_str = static_cast<std::string>(last_figure->getAttribute("_figure_id"));
+            figure_id = std::stoi(figure_id_str.substr(6)); // Remove a `figure` prefix before converting
+            last_figure->remove();
+          }
+        else
+          {
+            /* also set a not given figure_id for identification */
+            figure_id = getFreeIdFromFigureElements();
+          }
+        edit_figure = global_render->createElement("figure");
+        global_root->append(edit_figure);
+        edit_figure->setAttribute("_figure_id", "figure" + std::to_string(figure_id));
+      }
+    else
+      {
+        if (figure_element != nullptr) figure_element->remove();
+        edit_figure = global_render->createElement("figure");
+        global_root->append(edit_figure);
+        edit_figure->setAttribute("_figure_id", "figure" + std::to_string(figure_id));
+      }
+    current_dom_element.reset();
+    current_central_region_element.reset();
 
-      if (!edit_figure->hasChildNodes() || !hold_figures || (append_figures && !figure_id_given))
-        plotSetAttributeDefaults(edit_plot_args);
+    if (grm_args_values(active_plot_args, "raw", "s", &current_subplot_args))
+      {
+        if (plotRaw(active_plot_args) != GRM_ERROR_NONE) return 0;
+        global_render->setActiveFigure(edit_figure);
+        if (!grm_render()) return 0;
+      }
+    else
+      {
+        /*
+         * active_plot_args is wrong, because this will lead to this error: we edit f.e. figure0 with the data from the
+         * edit_figure figure1, but we actually want to edit figure0 with the container-data that belong to figure0 and
+         * set figure1 afterwards as active
+         */
+        grm_args_t **args_array = nullptr;
+        unsigned int args_array_length = 0;
+        if (!grm_args_first_value(global_root_args, "plots", "A", &args_array, &args_array_length)) return 0;
+        grm_args_t *edit_plot_args = args_array[figure_id];
 
-      if (grm_args_values(edit_plot_args, "size", "dd", &tmp_size_d[0], &tmp_size_d[1]))
-        {
-          for (int i = 0; i < 2; ++i)
-            {
-              edit_figure->setAttribute("size_" + vars[i], tmp_size_d[i]);
-              edit_figure->setAttribute("size_" + vars[i] + "_type", "double");
-              edit_figure->setAttribute("size_" + vars[i] + "_unit", "px");
-            }
-        }
-      if (grm_args_values(edit_plot_args, "size", "ii", &tmp_size_i[0], &tmp_size_i[1]))
-        {
-          for (int i = 0; i < 2; ++i)
-            {
-              edit_figure->setAttribute("size_" + vars[i], tmp_size_i[i]);
-              edit_figure->setAttribute("size_" + vars[i] + "_type", "int");
-              edit_figure->setAttribute("size_" + vars[i] + "_unit", "px");
-            }
-        }
-      if (grm_args_values(edit_plot_args, "size", "aa", &tmp_size_a[0], &tmp_size_a[1]))
-        {
-          for (int i = 0; i < 2; ++i)
-            {
-              if (grm_args_values(tmp_size_a[i], "unit", "s", &tmp_size_s[i]))
-                {
-                  edit_figure->setAttribute("size_" + vars[i] + "_unit", tmp_size_s[i]);
-                }
-              if (grm_args_values(tmp_size_a[i], "value", "i", &tmp_size_i[i]))
-                {
-                  edit_figure->setAttribute("size_" + vars[i] + "_type", "int");
-                  edit_figure->setAttribute("size_" + vars[i], tmp_size_i[i]);
-                }
-              else if (grm_args_values(tmp_size_a[i], "value", "d", &tmp_size_d[i]))
-                {
-                  edit_figure->setAttribute("size_" + vars[i] + "_type", "double");
-                  edit_figure->setAttribute("size_" + vars[i], tmp_size_d[i]);
-                }
-              else
-                {
-                  /* If no value is given, fall back to default value */
-                  for (int j = 0; j < 2; ++j)
-                    {
-                      edit_figure->setAttribute("size_" + vars[j], default_size[j]);
-                      edit_figure->setAttribute("size_" + vars[j] + "_type", "double");
-                      edit_figure->setAttribute("size_" + vars[j] + "_unit", "px");
-                    }
-                  return 0;
-                }
-            }
-        }
-      if (!edit_figure->hasChildNodes() || !hold_figures || (append_figures && !figure_id_given))
-        {
-          if ((error_code = plotProcessGridArguments(edit_plot_args)) != GRM_ERROR_NONE) return 0;
-        }
-      current_grid = reinterpret_cast<GRM::Grid *>(global_grid);
-      int nrows = current_grid->getNRows();
-      int ncols = current_grid->getNCols();
+        if (!edit_figure->hasChildNodes() || !hold_figures || (append_figures && !figure_id_given))
+          plotSetAttributeDefaults(edit_plot_args);
 
-      plotPrePlot(edit_plot_args);
-      grm_args_values(edit_plot_args, "subplots", "A", &current_subplot_args);
-      if (!edit_figure->hasChildNodes() || (append_figures && !figure_id_given))
-        {
-          auto plot_id = global_render->getPlotID();
-          if (!(nrows == 1 && ncols == 1 &&
-                current_grid->getElement(0, 0) == nullptr)) // Check if Grid arguments in container
-            {
-              auto grid_dom_element = global_creator->createLayoutGrid(*current_grid);
-              edit_figure->append(grid_dom_element);
+        if (grm_args_values(edit_plot_args, "size", "dd", &tmp_size_d[0], &tmp_size_d[1]))
+          {
+            for (int i = 0; i < 2; ++i)
+              {
+                edit_figure->setAttribute("size_" + vars[i], tmp_size_d[i]);
+                edit_figure->setAttribute("size_" + vars[i] + "_type", "double");
+                edit_figure->setAttribute("size_" + vars[i] + "_unit", "px");
+              }
+          }
+        if (grm_args_values(edit_plot_args, "size", "ii", &tmp_size_i[0], &tmp_size_i[1]))
+          {
+            for (int i = 0; i < 2; ++i)
+              {
+                edit_figure->setAttribute("size_" + vars[i], tmp_size_i[i]);
+                edit_figure->setAttribute("size_" + vars[i] + "_type", "int");
+                edit_figure->setAttribute("size_" + vars[i] + "_unit", "px");
+              }
+          }
+        if (grm_args_values(edit_plot_args, "size", "aa", &tmp_size_a[0], &tmp_size_a[1]))
+          {
+            for (int i = 0; i < 2; ++i)
+              {
+                if (grm_args_values(tmp_size_a[i], "unit", "s", &tmp_size_s[i]))
+                  {
+                    edit_figure->setAttribute("size_" + vars[i] + "_unit", tmp_size_s[i]);
+                  }
+                if (grm_args_values(tmp_size_a[i], "value", "i", &tmp_size_i[i]))
+                  {
+                    edit_figure->setAttribute("size_" + vars[i] + "_type", "int");
+                    edit_figure->setAttribute("size_" + vars[i], tmp_size_i[i]);
+                  }
+                else if (grm_args_values(tmp_size_a[i], "value", "d", &tmp_size_d[i]))
+                  {
+                    edit_figure->setAttribute("size_" + vars[i] + "_type", "double");
+                    edit_figure->setAttribute("size_" + vars[i], tmp_size_d[i]);
+                  }
+                else
+                  {
+                    /* If no value is given, fall back to default value */
+                    for (int j = 0; j < 2; ++j)
+                      {
+                        edit_figure->setAttribute("size_" + vars[j], default_size[j]);
+                        edit_figure->setAttribute("size_" + vars[j] + "_type", "double");
+                        edit_figure->setAttribute("size_" + vars[j] + "_unit", "px");
+                      }
+                    return 0;
+                  }
+              }
+          }
+        if (!edit_figure->hasChildNodes() || !hold_figures || (append_figures && !figure_id_given))
+          {
+            if ((error_code = plotProcessGridArguments(edit_plot_args)) != GRM_ERROR_NONE) return 0;
+          }
+        current_grid = reinterpret_cast<GRM::Grid *>(global_grid);
+        int nrows = current_grid->getNRows();
+        int ncols = current_grid->getNCols();
 
-              if (!grm_iterate_grid(current_grid, grid_dom_element, plot_id)) return 0;
-            }
-          else
-            {
-              logger((stderr, "No grid elements inside the container structure\n"));
-              while (*current_subplot_args != nullptr)
-                {
-                  grm_args_t **series;
-                  if (grm_args_values(*current_subplot_args, "series", "A", &series))
-                    {
-                      const char *kind;
-                      auto plot = global_creator->createPlot(*plot_id);
-                      auto central_region = global_creator->createCentralRegion();
-                      edit_figure->append(plot);
-                      grm_args_values(*current_subplot_args, "kind", "s", &kind);
-                      if (strcmp(kind, "marginal_heatmap") == 0)
-                        {
-                          auto marginal_heatmap = global_render->createElement("marginal_heatmap_plot");
-                          plot->append(marginal_heatmap);
-                          marginal_heatmap->append(central_region);
-                        }
-                      else
-                        {
-                          plot->append(central_region);
-                        }
-                      current_dom_element = plot;
-                      current_central_region_element = central_region;
-                    }
-                  else
-                    {
-                      current_dom_element = edit_figure->firstChildElement();
-                      for (const auto &child : current_dom_element.lock()->children())
-                        {
-                          if (child->localName() == "central_region")
-                            {
-                              current_central_region_element = child;
-                              break;
-                            }
-                        }
-                    }
-                  if (!plotProcessSubplotArgs(*current_subplot_args)) return 0;
-                  *plot_id += 1;
-                  ++current_subplot_args;
-                }
-            }
-          plotPostPlot(edit_plot_args);
-        }
-      edit_figure = global_root->querySelectors("[_figure_id=figure" + std::to_string(active_plot_index - 1) + "]");
-      global_render->setActiveFigure(edit_figure);
+        plotPrePlot(edit_plot_args);
+        grm_args_values(edit_plot_args, "subplots", "A", &current_subplot_args);
+        if (!edit_figure->hasChildNodes() || (append_figures && !figure_id_given))
+          {
+            auto plot_id = global_render->getPlotID();
+            if (!(nrows == 1 && ncols == 1 &&
+                  current_grid->getElement(0, 0) == nullptr)) // Check if Grid arguments in container
+              {
+                auto grid_dom_element = global_creator->createLayoutGrid(*current_grid);
+                edit_figure->append(grid_dom_element);
 
-      // special case to join the plots
-      if (grm_args_first_value(active_plot_args, "join_plots", "I", &join_plot_numbers, &join_plot_numbers_size))
-        {
-          global_render->setAutoUpdate(true);
-          std::vector<int> join_plot_numbers_vec(join_plot_numbers, join_plot_numbers + join_plot_numbers_size);
-          auto main_plot_id = "plot" + std::to_string(join_plot_numbers_vec[0] - 1);
-          for (int i = 1; i < join_plot_numbers_vec.size(); ++i)
-            {
-              auto other_plot = edit_figure->querySelectors("plot[plot_id=\"plot" +
-                                                            std::to_string(join_plot_numbers_vec[i] - 1) + "\"]");
-              for (const auto &child : other_plot->querySelectors("central_region")->children())
-                {
-                  if (!startsWith(child->localName(), "series_")) continue;
-                  child->setAttribute("move_to_plot", main_plot_id.c_str());
-                }
-            }
-          global_render->setAutoUpdate(false);
-        }
+                if (!grm_iterate_grid(current_grid, grid_dom_element, plot_id)) return 0;
+              }
+            else
+              {
+                logger((stderr, "No grid elements inside the container structure\n"));
+                while (*current_subplot_args != nullptr)
+                  {
+                    grm_args_t **series;
+                    if (grm_args_values(*current_subplot_args, "series", "A", &series))
+                      {
+                        const char *kind;
+                        auto plot = global_creator->createPlot(*plot_id);
+                        auto central_region = global_creator->createCentralRegion();
+                        edit_figure->append(plot);
+                        grm_args_values(*current_subplot_args, "kind", "s", &kind);
+                        if (strcmp(kind, "marginal_heatmap") == 0)
+                          {
+                            auto marginal_heatmap = global_render->createElement("marginal_heatmap_plot");
+                            plot->append(marginal_heatmap);
+                            marginal_heatmap->append(central_region);
+                          }
+                        else
+                          {
+                            plot->append(central_region);
+                          }
+                        current_dom_element = plot;
+                        current_central_region_element = central_region;
+                      }
+                    else
+                      {
+                        current_dom_element = edit_figure->firstChildElement();
+                        for (const auto &child : current_dom_element.lock()->children())
+                          {
+                            if (child->localName() == "central_region")
+                              {
+                                current_central_region_element = child;
+                                break;
+                              }
+                          }
+                      }
+                    if (!plotProcessSubplotArgs(*current_subplot_args)) return 0;
+                    *plot_id += 1;
+                    ++current_subplot_args;
+                  }
+              }
+            plotPostPlot(edit_plot_args);
+          }
+        edit_figure = global_root->querySelectors("[_figure_id=figure" + std::to_string(active_plot_index - 1) + "]");
+        /* The active figure does not exist if data was only plotted to other figures so far. These are not rendered
+         * until `grm_switch` is called. */
+        const bool has_active_figure = edit_figure != nullptr;
+        if (has_active_figure) global_render->setActiveFigure(edit_figure);
 
-      if (grm_args_values(active_plot_args, "consecutive_colorbars", "i", &consecutive_colorbars))
-        edit_figure->setAttribute("consecutive_colorbars", consecutive_colorbars);
+        // special case to join the plots
+        if (has_active_figure &&
+            grm_args_first_value(active_plot_args, "join_plots", "I", &join_plot_numbers, &join_plot_numbers_size))
+          {
+            global_render->setAutoUpdate(true);
+            std::vector<int> join_plot_numbers_vec(join_plot_numbers, join_plot_numbers + join_plot_numbers_size);
+            auto main_plot_id = "plot" + std::to_string(join_plot_numbers_vec[0] - 1);
+            for (int i = 1; i < join_plot_numbers_vec.size(); ++i)
+              {
+                auto other_plot = edit_figure->querySelectors("plot[plot_id=\"plot" +
+                                                              std::to_string(join_plot_numbers_vec[i] - 1) + "\"]");
+                for (const auto &child : other_plot->querySelectors("central_region")->children())
+                  {
+                    if (!startsWith(child->localName(), "series_")) continue;
+                    child->setAttribute("move_to_plot", main_plot_id.c_str());
+                  }
+              }
+            global_render->setAutoUpdate(false);
+          }
 
-      // workaround to get a valid background for the group_mask which is getting used for the highlights
-      auto active_figure = global_render->querySelectors("figure[active=\"1\"]");
-      auto is_multiplot = active_figure != nullptr && active_figure->querySelectors("layout_grid") != nullptr;
-      if (is_multiplot) grm_get_render()->setEnableEditor(true);
+        if (has_active_figure &&
+            grm_args_values(active_plot_args, "consecutive_colorbars", "i", &consecutive_colorbars))
+          edit_figure->setAttribute("consecutive_colorbars", consecutive_colorbars);
 
-      global_render->render();
-      global_render->setAutoUpdate(true);
-    }
+        // workaround to get a valid background for the group_mask which is getting used for the highlights
+        auto active_figure = global_render->querySelectors("figure[active=\"1\"]");
+        auto is_multiplot = active_figure != nullptr && active_figure->querySelectors("layout_grid") != nullptr;
+        if (is_multiplot) grm_get_render()->setEnableEditor(true);
 
-  processEvents();
+        global_render->render();
+        global_render->setAutoUpdate(true);
+      }
 
-  last_merge_plot_id = 0;
-  last_merge_subplot_id = 0;
-  last_merge_series_id = 0;
+    processEvents();
+
+    last_merge_plot_id = 0;
+    last_merge_subplot_id = 0;
+    last_merge_series_id = 0;
 
 #ifndef NDEBUG
-  logger((stderr, "root args after \"grm_plot\" (active_plot_index: %d):\n", active_plot_index - 1));
-  if (loggerEnabled()) grm_dump(global_root_args, stderr);
-  if (isEnvVariableEnabled(ENABLE_XML_VALIDATION_ENV_KEY.c_str()) || loggerEnabled())
-    return validateGraphicsTreeWithErrorMessages();
+    logger((stderr, "root args after \"grm_plot\" (active_plot_index: %d):\n", active_plot_index - 1));
+    if (loggerEnabled()) grm_dump(global_root_args, stderr);
+    if (isEnvVariableEnabled(ENABLE_XML_VALIDATION_ENV_KEY.c_str()) || loggerEnabled())
+      return validateGraphicsTreeWithErrorMessages();
 
 #endif
 
-  args_changed_since_last_plot = false;
+    args_changed_since_last_plot = false;
 
-  return 1;
-}
+    return 1;
+  }
+catch (...)
+  {
+    handleException("grm_plot");
+    return 0;
+  }
 
 int grm_render(void)
-{
-  global_render->render();
+try
+  {
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
+    if (!hasFigureToRender()) return 0;
+    global_render->render();
 #ifndef NDEBUG
-  if (isEnvVariableEnabled(ENABLE_XML_VALIDATION_ENV_KEY.c_str()) || loggerEnabled())
-    return validateGraphicsTreeWithErrorMessages();
+    if (isEnvVariableEnabled(ENABLE_XML_VALIDATION_ENV_KEY.c_str()) || loggerEnabled())
+      return validateGraphicsTreeWithErrorMessages();
 #endif
-  return 1;
-}
+    return 1;
+  }
+catch (...)
+  {
+    handleException("grm_render");
+    return 0;
+  }
 
 int grm_process_tree(void)
-{
-  global_render->processTree();
+try
+  {
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
+    if (!hasFigureToRender()) return 0;
+    global_render->processTree();
 #ifndef NDEBUG
-  if (isEnvVariableEnabled(ENABLE_XML_VALIDATION_ENV_KEY.c_str()) || loggerEnabled())
-    return validateGraphicsTreeWithErrorMessages();
+    if (isEnvVariableEnabled(ENABLE_XML_VALIDATION_ENV_KEY.c_str()) || loggerEnabled())
+      return validateGraphicsTreeWithErrorMessages();
 #endif
-  return 1;
-}
+    return 1;
+  }
+catch (...)
+  {
+    handleException("grm_process_tree");
+    return 0;
+  }
 
 int grm_export(const char *file_path, int export_xml)
-{
-  auto active_figure = global_root->querySelectors("figure[active=\"1\"]");
-  std::shared_ptr<GRM::Element> active_plot, active_plot_through_update;
-  if (active_figure != nullptr)
-    {
-      active_plot = active_figure->querySelectors("plot[_active=\"1\"]");
-      active_plot_through_update = active_figure->querySelectors("plot[_active_through_update=\"1\"]");
-    }
+try
+  {
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
+    if (!args_changed_since_last_plot && !global_root->hasChildNodes() &&
+        !global_root->hasAttribute("_removed_children"))
+      {
+        /* Nothing was plotted yet, so do not create a file */
+        error_code = GRM_ERROR_PLOT_MISSING_DATA;
+        return 0;
+      }
 
-  if (active_plot != nullptr) active_plot->setAttribute("_active", 0);
-  if (active_plot_through_update != nullptr) active_plot_through_update->setAttribute("_active_through_update", 0);
+    auto active_figure = global_root->querySelectors("figure[active=\"1\"]");
+    std::shared_ptr<GRM::Element> active_plot, active_plot_through_update;
+    if (active_figure != nullptr)
+      {
+        active_plot = active_figure->querySelectors("plot[_active=\"1\"]");
+        active_plot_through_update = active_figure->querySelectors("plot[_active_through_update=\"1\"]");
+      }
 
-  gr_beginprint(const_cast<char *>(file_path));
-  if (export_xml && (endsWith(file_path, ".pdf") || endsWith(file_path, ".svg")))
-    {
-      auto graphics_tree_str = std::unique_ptr<char, decltype(&std::free)>(grm_dump_graphics_tree_str(), std::free);
-      // TODO: Add support for PNG in `gr_setmetadata`
-      gr_setmetadata(graphics_tree_str.get());
-    }
-  int return_value = grm_plot(nullptr);
-  gr_endprint();
+    if (active_plot != nullptr) active_plot->setAttribute("_active", 0);
+    if (active_plot_through_update != nullptr) active_plot_through_update->setAttribute("_active_through_update", 0);
 
-  if (active_plot != nullptr) active_plot->setAttribute("_active", 1);
-  if (active_plot_through_update != nullptr) active_plot_through_update->setAttribute("_active_through_update", 1);
+    gr_beginprint(const_cast<char *>(file_path));
+    if (export_xml && (endsWith(file_path, ".pdf") || endsWith(file_path, ".svg")))
+      {
+        auto graphics_tree_str = std::unique_ptr<char, decltype(&std::free)>(grm_dump_graphics_tree_str(), std::free);
+        // TODO: Add support for PNG in `gr_setmetadata`
+        gr_setmetadata(graphics_tree_str.get());
+      }
+    int return_value = grm_plot(nullptr);
+    gr_endprint();
 
-  if (export_xml && endsWith(file_path, ".png"))
-    {
-      png_inforp info_ptr;
-      auto graphics_tree_str = std::unique_ptr<char, decltype(&std::free)>(grm_dump_graphics_tree_str(), std::free);
-      auto fp = std::fopen(file_path, "rb");
-      if (fp != nullptr)
-        {
-          png_structrp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-          if (png_ptr == nullptr)
-            {
-              fclose(fp);
-              fprintf(stderr, "Error while creating png_ptr.\n");
-              exit(1);
-            }
+    if (active_plot != nullptr) active_plot->setAttribute("_active", 1);
+    if (active_plot_through_update != nullptr) active_plot_through_update->setAttribute("_active_through_update", 1);
 
-          info_ptr = png_create_info_struct(png_ptr);
-          if (info_ptr == nullptr)
-            {
-              fclose(fp);
-              fprintf(stderr, "Error while creating info_ptr.\n");
-              png_destroy_read_struct((png_structpp)&png_ptr, nullptr, nullptr);
-              exit(1);
-            }
-          png_init_io(png_ptr, fp);
-          png_read_png(png_ptr, info_ptr, 0, nullptr);
-          png_free_data(png_ptr, info_ptr, PNG_FREE_TEXT, -1);
+    if (return_value && export_xml && endsWith(file_path, ".png"))
+      {
+        png_inforp info_ptr = nullptr;
+        auto graphics_tree_str = std::unique_ptr<char, decltype(&std::free)>(grm_dump_graphics_tree_str(), std::free);
+        auto fp = std::fopen(file_path, "rb");
+        if (fp != nullptr)
+          {
+            png_structrp png_ptr = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+            if (png_ptr == nullptr)
+              {
+                fclose(fp);
+                fprintf(stderr, "Error while creating png_ptr.\n");
+                error_code = GRM_ERROR_MALLOC;
+                return 0;
+              }
 
-          fclose(fp);
-        }
-      fp = std::fopen(file_path, "wb");
-      if (fp != nullptr)
-        {
-          png_structrp png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-          if (png_ptr == nullptr)
-            {
-              fclose(fp);
-              fprintf(stderr, "Error while creating png_ptr.\n");
-              exit(1);
-            }
+            info_ptr = png_create_info_struct(png_ptr);
+            if (info_ptr == nullptr)
+              {
+                fclose(fp);
+                fprintf(stderr, "Error while creating info_ptr.\n");
+                png_destroy_read_struct((png_structpp)&png_ptr, nullptr, nullptr);
+                error_code = GRM_ERROR_MALLOC;
+                return 0;
+              }
+            png_init_io(png_ptr, fp);
+            png_read_png(png_ptr, info_ptr, 0, nullptr);
+            png_free_data(png_ptr, info_ptr, PNG_FREE_TEXT, -1);
 
-          png_init_io(png_ptr, fp);
+            fclose(fp);
+          }
+        else
+          {
+            fprintf(stderr, "The file \"%s\" could not be written.\n", file_path);
+            error_code = GRM_ERROR_INTERNAL;
+            return 0;
+          }
+        fp = std::fopen(file_path, "wb");
+        if (fp != nullptr)
+          {
+            png_structrp png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+            if (png_ptr == nullptr)
+              {
+                fclose(fp);
+                fprintf(stderr, "Error while creating png_ptr.\n");
+                error_code = GRM_ERROR_MALLOC;
+                return 0;
+              }
 
-          png_text t[1];
+            png_init_io(png_ptr, fp);
 
-          t[0].key = (char *)"XML File";
-          t[0].text = graphics_tree_str.get();
-          t[0].compression = PNG_TEXT_COMPRESSION_NONE;
-          png_set_text(png_ptr, info_ptr, t, 1);
+            png_text t[1];
 
-          png_write_png(png_ptr, info_ptr, 0, nullptr);
-          fclose(fp);
-        }
-    }
-  return return_value;
-}
+            t[0].key = (char *)"XML File";
+            t[0].text = graphics_tree_str.get();
+            t[0].compression = PNG_TEXT_COMPRESSION_NONE;
+            png_set_text(png_ptr, info_ptr, t, 1);
+
+            png_write_png(png_ptr, info_ptr, 0, nullptr);
+            fclose(fp);
+          }
+      }
+    return return_value;
+  }
+catch (...)
+  {
+    handleException("grm_export");
+    return 0;
+  }
 
 int grm_switch(unsigned int id)
-{
-  grm_args_t **args_array = nullptr;
-  unsigned int args_array_length = 0;
+try
+  {
+    grm_args_t **args_array = nullptr;
+    unsigned int args_array_length = 0;
 
-  auto figure_element = global_root->querySelectors("[_figure_id=figure" + std::to_string(id) + "]");
-  if (figure_element == nullptr)
-    {
-      /* it is a new figure_id, but only with grm_switch will it be really active
-       * edit_figure is only set on this for creating the needed child_elements
-       * without grm_switch it will not be rendered */
-      bool auto_update;
-      edit_figure = global_render->createElement("figure");
-      global_root->append(edit_figure);
-      global_render->getAutoUpdate(&auto_update);
-      global_render->setAutoUpdate(false);
-      edit_figure->setAttribute("_figure_id", "figure" + std::to_string(id));
-      global_render->setAutoUpdate(auto_update);
-      global_render->setActiveFigure(edit_figure);
-    }
-  else
-    {
-      edit_figure = figure_element;
-      global_render->setActiveFigure(edit_figure);
-    }
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
 
-  if ((error_code = plotInitStaticVariables()) != GRM_ERROR_NONE) return 0;
-  if ((error_code = plotInitArgsStructure(global_root_args, plot_hierarchy_names, id + 1)) != GRM_ERROR_NONE) return 0;
-  if (!grm_args_first_value(global_root_args, "plots", "A", &args_array, &args_array_length)) return 0;
-  if (id + 1 > args_array_length) return 0;
+    auto figure_element = global_root->querySelectors("[_figure_id=figure" + std::to_string(id) + "]");
+    if (figure_element == nullptr)
+      {
+        /* it is a new figure_id, but only with grm_switch will it be really active
+         * edit_figure is only set on this for creating the needed child_elements
+         * without grm_switch it will not be rendered */
+        bool auto_update;
+        edit_figure = global_render->createElement("figure");
+        global_root->append(edit_figure);
+        global_render->getAutoUpdate(&auto_update);
+        global_render->setAutoUpdate(false);
+        edit_figure->setAttribute("_figure_id", "figure" + std::to_string(id));
+        global_render->setAutoUpdate(auto_update);
+        global_render->setActiveFigure(edit_figure);
+      }
+    else
+      {
+        edit_figure = figure_element;
+        global_render->setActiveFigure(edit_figure);
+      }
 
-  active_plot_index = id + 1;
-  active_plot_args = args_array[id];
+    if ((error_code = plotInitArgsStructure(global_root_args, plot_hierarchy_names, id + 1)) != GRM_ERROR_NONE)
+      return 0;
+    if (!grm_args_first_value(global_root_args, "plots", "A", &args_array, &args_array_length)) return 0;
+    if (id + 1 > args_array_length) return 0;
 
-  return 1;
-}
+    active_plot_index = id + 1;
+    active_plot_args = args_array[id];
+
+    return 1;
+  }
+catch (...)
+  {
+    handleException("grm_switch");
+    return 0;
+  }
 
 int grm_validate(void)
-{
+try
+  {
 #ifndef NO_XERCES_C
-  grm_error_t validation_error = validateGraphicsTree();
-  error_code = validation_error;
-  return (validation_error == GRM_ERROR_NONE);
+    if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
+    grm_error_t validation_error = validateGraphicsTree();
+    error_code = validation_error;
+    return (validation_error == GRM_ERROR_NONE);
 #endif
-  return 0;
-}
+    return 0;
+  }
+catch (...)
+  {
+    handleException("grm_validate");
+    return 0;
+  }
 } /* end of extern "C" */
 
 /* ========================= c++ ==================================================================================== */
@@ -7662,7 +7970,7 @@ std::shared_ptr<GRM::Element> getSubplotFromNdcPointUsingDomHelper(std::shared_p
 std::shared_ptr<GRM::Element> grm_get_subplot_from_ndc_point_using_dom(double x, double y)
 {
   edit_figure = global_render->getActiveFigure();
-  if (edit_figure->hasChildNodes())
+  if (edit_figure != nullptr && edit_figure->hasChildNodes())
     {
       for (const auto &child : edit_figure->children())
         {

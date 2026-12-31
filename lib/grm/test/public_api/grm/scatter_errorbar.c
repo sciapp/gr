@@ -37,9 +37,9 @@ static void test_plot(void)
 
   error = grm_args_new();
   grm_args_push(error, "absolute", "nDD", LENGTH, errors[0], errors[1]);
-  grm_args_push(error, "upwardscap_color", "i", -1);
-  grm_args_push(error, "downwardscap_color", "i", -1);
-  grm_args_push(error, "errorbar_color", "i", 4);
+  grm_args_push(error, "upwards_cap_color", "i", -1);
+  grm_args_push(error, "downwards_cap_color", "i", -1);
+  grm_args_push(error, "error_bar_color", "i", 4);
 
   args = grm_args_new();
   grm_args_push(args, "x", "nD", n, plot[0]);

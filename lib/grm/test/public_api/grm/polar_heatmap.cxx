@@ -44,7 +44,7 @@ static void test_y_z()
 
   printf("plot a polar_heatmap with x, y and z\n");
   args = grm_args_new();
-  grm_args_push(args, "y", "nD", Y_DIM, y);
+  grm_args_push(args, "r", "nD", Y_DIM, y);
   grm_args_push(args, "z", "nD", X_DIM * Y_DIM, z);
   grm_args_push(args, "kind", "s", "polar_heatmap");
   grm_plot(args);
@@ -79,8 +79,8 @@ static void test_polar_heatmap_uniform(void)
 
   printf("plot a polar_heatmap with x, y and z\n");
   args = grm_args_new();
-  grm_args_push(args, "x", "nD", X_DIM, x);
-  grm_args_push(args, "y", "nD", Y_DIM, y);
+  grm_args_push(args, "theta", "nD", X_DIM, x);
+  grm_args_push(args, "r", "nD", Y_DIM, y);
   grm_args_push(args, "z", "nD", X_DIM * Y_DIM, z);
   grm_args_push(args, "kind", "s", "polar_heatmap");
   grm_plot(args);
@@ -115,8 +115,8 @@ static void test_polar_heatmap_z_only(void)
 
   printf("plot a polar_heatmap with x, y and z\n");
   args = grm_args_new();
-  grm_args_push(args, "x", "nD", X_DIM, x);
-  grm_args_push(args, "y", "nD", Y_DIM, y);
+  grm_args_push(args, "theta", "nD", X_DIM, x);
+  grm_args_push(args, "r", "nD", Y_DIM, y);
   grm_args_push(args, "z", "nD", X_DIM * Y_DIM, z);
   grm_args_push(args, "kind", "s", "polar_heatmap");
   grm_plot(args);
@@ -151,10 +151,10 @@ static void test_polar_heatmap_nonuniform(void)
 
   printf("plot a polar_heatmap with x, y and z\n");
   args = grm_args_new();
-  grm_args_push(args, "x", "nD", X_DIM, x);
-  grm_args_push(args, "y", "nD", Y_DIM, y);
+  grm_args_push(args, "theta", "nD", X_DIM, x);
+  grm_args_push(args, "r", "nD", Y_DIM, y);
   grm_args_push(args, "z", "nD", X_DIM * Y_DIM, z);
-  grm_args_push(args, "kind", "s", "nonuniformpolar_heatmap");
+  grm_args_push(args, "kind", "s", "nonuniform_polar_heatmap");
   grm_plot(args);
 
   printf("Press any key to continue...\n");

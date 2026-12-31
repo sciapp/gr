@@ -24,7 +24,7 @@ static void polar_histogram_minimal(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
 
   grm_plot(args);
   printf("Press any key to continue...\n");
@@ -44,8 +44,8 @@ static void polar_histogram_phiflip(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
-  grm_args_push(args, "phiflip", "i", 1);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
+  grm_args_push(args, "theta_flip", "i", 1);
 
   grm_plot(args);
   printf("Press any key to continue...\n");
@@ -65,8 +65,8 @@ static void polar_histogram_nbins(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
-  grm_args_push(args, "nbins", "i", 3);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
+  grm_args_push(args, "num_bins", "i", 3);
 
   grm_plot(args);
   printf("Press any key to continue...\n");
@@ -86,7 +86,7 @@ static void polar_histogram_bin_counts(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nI", bin_counts_length, &bin_counts);
+  grm_args_push(args, "theta", "nI", bin_counts_length, &bin_counts);
   grm_args_push(args, "bin_counts", "i", 1);
 
   grm_plot(args);
@@ -107,9 +107,8 @@ static void polar_histogram_colormap(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
-  grm_args_push(args, "xcolormap", "i", 44); /* VIRIDIS */
-  grm_args_push(args, "ycolormap", "i", 44);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
+  grm_args_push(args, "colormap", "i", 44); /* VIRIDIS */
   grm_args_push(args, "draw_edges", "i", 1);
 
   grm_plot(args);
@@ -132,7 +131,7 @@ static void polar_histogram_bin_edges(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
   grm_args_push(args, "bin_edges", "nD", bin_edges_length, bin_edges);
 
   grm_plot(args);
@@ -153,7 +152,7 @@ static void polar_histogram_stairs(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
   grm_args_push(args, "stairs", "i", 1);
 
   grm_plot(args);
@@ -175,8 +174,8 @@ static void polar_histogram_rlim(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
-  grm_args_push(args, "rlim", "dd", rlim[0], rlim[1]);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
+  grm_args_push(args, "r_lim", "dd", rlim[0], rlim[1]);
 
   grm_plot(args);
   printf("Press any key to continue...\n");
@@ -197,8 +196,8 @@ static void polar_histogram_philim(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
-  grm_args_push(args, "philim", "dd", philim[0], philim[1]);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
+  grm_args_push(args, "theta_lim", "dd", philim[0], philim[1]);
 
   grm_plot(args);
   printf("Press any key to continue...\n");
@@ -224,7 +223,7 @@ static void polar_histogram_normalization(void)
       args = grm_args_new();
 
       grm_args_push(args, "kind", "s", "polar_histogram");
-      grm_args_push(args, "x", "nD", theta_length, &theta);
+      grm_args_push(args, "theta", "nD", theta_length, &theta);
       grm_args_push(args, "normalization", "s", *current_norm_ptr);
 
       grm_plot(args);
@@ -249,7 +248,7 @@ static void polar_histogram_bin_width(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
   grm_args_push(args, "bin_width", "d", bin_width);
 
   grm_plot(args);
@@ -271,7 +270,7 @@ static void polar_histogram_title(void)
   args = grm_args_new();
 
   grm_args_push(args, "kind", "s", "polar_histogram");
-  grm_args_push(args, "x", "nD", theta_length, &theta);
+  grm_args_push(args, "theta", "nD", theta_length, &theta);
   grm_args_push(args, "title", "s", "testing the polar histogram");
 
   grm_plot(args);

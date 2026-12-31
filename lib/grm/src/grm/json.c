@@ -69,6 +69,7 @@ grm_error_t fromJsonRead(grm_args_t *args, const char *json_string)
 
 int grm_load_from_str(const char *json_string)
 {
+  if (plotInitStaticVariables() != GRM_ERROR_NONE) return 0;
   return (fromJsonRead(active_plot_args, json_string) == GRM_ERROR_NONE);
 }
 

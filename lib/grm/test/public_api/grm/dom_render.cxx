@@ -63,7 +63,7 @@ static void test_dom_render(void)
       fprintf(stderr, "--------------------------> color_ind %d\n", color_ind);
       for (auto child : elem->children())
         {
-          if (child->localName() == "polyline") child->setAttribute("linecolorind", color_ind++);
+          if (child->localName() == "polyline") child->setAttribute("line_color", color_ind++);
         }
     }
 
@@ -73,7 +73,7 @@ static void test_dom_render(void)
   getchar();
 
   fprintf(stderr, "Change orientation of the lines\n");
-  for (auto elem : root->querySelectorsAll("series_line"))
+  for (auto elem : root->querySelectorsAll("central_region"))
     {
       elem->setAttribute("orientation", "vertical");
     }
@@ -108,7 +108,7 @@ static void test_dom_render(void)
   fprintf(stderr, "Change markertype\n");
   for (auto elem : root->querySelectorsAll("series_scatter"))
     {
-      elem->setAttribute("markertype", -7);
+      elem->setAttribute("marker_type", -7);
     }
 
   grm_render();
