@@ -4,6 +4,7 @@
 /* ######################### includes ############################################################################### */
 
 #include <list>
+#include <map>
 #include <string>
 #include <vector>
 #include <grm/args.h>
@@ -64,6 +65,8 @@ struct InputFlags
   bool force_legend_line;
   bool xyz_molecule_file;
   int skip_lines;
+  /* values of the style parameters which are given for each column, e.g. `line_spec:rs,bd,y-` */
+  std::map<std::string, std::vector<std::string>> column_styles;
 
   InputFlags() { reset(); }
 
@@ -80,6 +83,7 @@ struct InputFlags
     force_legend_line = false;
     xyz_molecule_file = false;
     skip_lines = 0;
+    column_styles.clear();
   }
 };
 
@@ -97,5 +101,7 @@ int parseParameterND(std::string *input, const std::string *key, std::vector<dou
 std::vector<std::string> singleTokenConverter(std::string token, grm_args_t *args, PlotRange *ranges,
                                               grm_special_axis_series_t *special_axis_series, InputFlags &input_flags,
                                               int line_count = -1);
+void pushColumnStyle(grm_args_t *series, const grm_args_t *plot, const InputFlags &input_flags, const std::string &key,
+                     size_t column);
 
 #endif /* ifndef IMPORT_UTILS_INT_HXX_INCLUDED */
