@@ -46,7 +46,13 @@ For one-dimensional data sets there are also options to define if inside the dat
 
 There are more key-value parameters. These parameters only effect specific plot types. For example `bar_width` only makes sense, if bars are drawn. All possible parameters are:
 
-`accelerate`, `algorithm`, `bar_color`, `bar_width`, `bin_counts`, `bin_edges`, `bottom`, `clip_negative`, `colormap`, `consecutive_colorbars`, `draw_edges`, `edge_color`, `edge_width`, `error_bar_style`, `error_columns`, `error_type`, `grplot`, `ignore_blank_lines`, `int_limits_high`, `int_limits_low`, `isovalue`, `keep_radii_axes`, `kind`, `left`, `legend_line`, `levels`, `line_spec`, `location`, `major_h`, `marginal_heatmap_kind`, `marker_type`, `num_bins`, `normalization`, `orientation`, `r_flip`, `r_lim`, `r_log`, `resample_method`, `right`, `rotation`, `scatter_z`, `stairs`, `step_where`, `style`, `theta_flip`, `theta_data_lim`, `theta_lim`, `tilt`, `title`, `top`, `transformation`, `twin_x`, `twin_y`, `x_bins`, `x_columns`, `x_flip`, `x_grid`, `x_label`, `x_lim`, `x_log`, `x_range`, `y_bins`, `y_columns`, `y_label`, `y_flip`, `y_grid`, `y_labels`, `y_lim`, `y_log`, `y_range`, `z_grid`, `z_label`, `z_lim`, `z_log`, `z_range`
+`accelerate`, `algorithm`, `bar_color`, `bar_width`, `bin_counts`, `bin_edges`, `border_width`, `bottom`, `clip_negative`, `colormap`, `consecutive_colorbars`, `draw_edges`, `edge_color`, `edge_width`, `error_bar_style`, `error_columns`, `error_type`, `grplot`, `ignore_blank_lines`, `int_limits_high`, `int_limits_low`, `isovalue`, `keep_radii_axes`, `kind`, `left`, `legend_line`, `levels`, `line_spec`, `location`, `major_h`, `marginal_heatmap_kind`, `marker_color`, `marker_size`, `marker_type`, `num_bins`, `normalization`, `orientation`, `r_flip`, `r_lim`, `r_log`, `resample_method`, `right`, `rotation`, `scatter_z`, `stairs`, `step_where`, `style`, `theta_flip`, `theta_data_lim`, `theta_lim`, `tilt`, `title`, `top`, `transformation`, `twin_x`, `twin_y`, `x_bins`, `x_columns`, `x_flip`, `x_grid`, `x_label`, `x_lim`, `x_log`, `x_range`, `y_bins`, `y_columns`, `y_label`, `y_flip`, `y_grid`, `y_labels`, `y_lim`, `y_log`, `y_range`, `z_grid`, `z_label`, `z_lim`, `z_log`, `z_range`
+
+The style parameters `border_width`, `line_spec`, `marker_color`, `marker_size` and `marker_type` accept either one value for all columns or a list with one value for each y-column, separated by `,` without whitespace. If the list is shorter than the number of y-columns, the last value is used for the remaining ones. `marker_color` is a color index. In combination with a list for `kind`, each column gets its own presentation:
+
+```shell
+file:data.dat kind:scatter,scatter,line marker_color:989,984 marker_type:-13,-7 marker_size:0.5 border_width:0.1 line_spec:y-
+```
 
 All parameters are separated by a blank. Some parameters are more complex than others. These parameters represent a container inside GRM.
 
@@ -115,7 +121,7 @@ For example the start of the header could look like this:
 
 Values are seperated through commas (`,`), e.g. `3, 5`.
 
-The next line after the header may contain the column labels which will be used to create a legend inside the plot. If not specified with `legend_line:1` grplot will check if the first entry of the line is not a number. Another option to specify the column labels would be a header entry like f.e.```#legend:<val>,<val>,,<val>```. Every entry is seperated through a `,`, which means no value after or between two `,` will skip the label for that specific column. Regardless of their position spaces will not be ignored. If there is a header entry like in the previous example grplot will treat the first line allways as a data line except `legend_line:1` is used. In that case the previous labels will be replaced.
+The next line after the header may contain the column labels which will be used to create a legend inside the plot. If not specified with `legend_line:1` grplot will check if the first entry of the line is not a number. Another option to specify the column labels would be a header entry like f.e.```#legend:<val>,<val>,,<val>```. Every entry is seperated through a `,`, which means no value after or between two `,` will skip the label for that specific column. Regardless of their position spaces will not be ignored. If there is a header entry like in the previous example grplot will treat the first line allways as a data line except `legend_line:1` is used. In that case the previous labels will be replaced. Labels which contain whitespace or delimiters must be enclosed in double quotes, e.g. `"2 mg/ml spline"`.
 
 Every other line in the file includes data values while blank lines can be ignored with `ignore_blank_lines:1`. Data items are separated with a tab character (`\t`). Depending on the plot type the data is interpreted differently. The following list shows how the data is treated for different plot types.
 
@@ -393,6 +399,7 @@ Possible parameters for the scatter plot are:
 
 2. `error_bar_style`: Defines how the error-bars are displayed. As single error-lines(0) or as an error-area(1).
 3. `marker_type`: This parameter defines the style of the visualized data points, where the effect belonging to the numbers is the same as for [gr_setmarkertype](https://gr-framework.org/c-gr.html?highlight=gr_setmarkertype#_CPPv416gr_setmarkertypei).
+4. `marker_color`, `marker_size`, `border_width`: These parameters define the color index and the size of the data points and the width of their borders.
 
 ### SCATTER3
 

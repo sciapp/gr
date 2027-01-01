@@ -35,6 +35,57 @@ static char detectDelimiter(const std::string &line)
   return best;
 }
 
+/* Characters that separate labels or start a comment. Inside of quotes they are replaced by control characters. */
+static const std::string SPECIAL_LABEL_CHARS = " \t,;|#";
+static const char QUOTED_LABEL_MARK = '\x01';
+static const char FIRST_SPECIAL_LABEL_MARK = '\x02';
+
+/*!
+ * Protect quoted labels, so that the line can be split at its delimiters. The quotes are removed.
+ *
+ * \param[in] line The line with the labels.
+ * \return The line in which each quoted label is a single token. Use `restoreLabel` to get the original text of a
+ * token.
+ */
+static std::string protectQuotedLabels(const std::string &line)
+{
+  std::string result;
+  bool at_token_start = true;
+
+  for (size_t i = 0; i < line.size(); ++i)
+    {
+      size_t end;
+      if (line[i] == '"' && at_token_start && (end = line.find('"', i + 1)) != std::string::npos)
+        {
+          result += QUOTED_LABEL_MARK;
+          for (++i; i < end; ++i)
+            {
+              auto pos = SPECIAL_LABEL_CHARS.find(line[i]);
+              result += pos == std::string::npos ? line[i] : static_cast<char>(FIRST_SPECIAL_LABEL_MARK + pos);
+            }
+          at_token_start = false;
+          continue;
+        }
+      result += line[i];
+      at_token_start = SPECIAL_LABEL_CHARS.find(line[i]) != std::string::npos;
+    }
+  return result;
+}
+
+static std::string restoreLabel(const std::string &token)
+{
+  std::string label;
+  auto start = token.find(QUOTED_LABEL_MARK);
+
+  if (start == std::string::npos) return token;
+  for (size_t i = start + 1; i < token.size(); ++i)
+    {
+      auto pos = static_cast<size_t>(static_cast<unsigned char>(token[i])) - FIRST_SPECIAL_LABEL_MARK;
+      label += pos < SPECIAL_LABEL_CHARS.size() ? SPECIAL_LABEL_CHARS[pos] : token[i];
+    }
+  return label;
+}
+
 std::string CsvSource::normalizeLine(const std::string &str)
 {
   std::string s, item;
@@ -149,25 +200,12 @@ grm_error_t CsvSource::readDataFile(const std::string &path, std::vector<std::ve
             }
           else if (key == "legend")
             {
-              std::istringstream line_ss(tmp_value);
-              std::string split_label;
+              std::istringstream line_ss(protectQuotedLabels(tmp_value));
               if (key == "legend" && !input_flags.force_legend_line) skip_legend_line = true;
 
               for (size_t col = 0; std::getline(line_ss, token, ','); col++)
                 {
-                  if (std::find(token.begin(), token.end(), '"') != token.end() && split_label.empty())
-                    {
-                      split_label = token.erase(0, 1);
-                      continue;
-                    }
-                  if (!split_label.empty())
-                    {
-                      token.erase(std::remove(token.begin(), token.end(), '"'), token.end());
-                      labels.push_back(split_label.append(" ").append(token));
-                      split_label = "";
-                      continue;
-                    }
-                  labels.push_back(token);
+                  labels.push_back(restoreLabel(token));
                 }
             }
           else if (args != nullptr)
@@ -178,10 +216,9 @@ grm_error_t CsvSource::readDataFile(const std::string &path, std::vector<std::ve
         }
       else /* the line contains the labels for the plot */
         {
-          auto normalized_line = normalizeLine(line);
+          auto normalized_line = normalizeLine(protectQuotedLabels(line));
           auto delim = detectDelimiter(normalized_line);
           std::istringstream line_ss(normalized_line);
-          std::string split_label;
           size_t col;
           if (skip_legend_line)
             break;
@@ -192,19 +229,7 @@ grm_error_t CsvSource::readDataFile(const std::string &path, std::vector<std::ve
               if (!legend_line && isNumber(token) && !input_flags.use_bins) continue;
               if (std::find(columns.begin(), columns.end(), col + 1) != columns.end() || columns.empty())
                 {
-                  if (std::find(token.begin(), token.end(), '"') != token.end() && split_label.empty())
-                    {
-                      split_label = token.erase(0, 1);
-                      continue;
-                    }
-                  if (!split_label.empty())
-                    {
-                      token.erase(std::remove(token.begin(), token.end(), '"'), token.end());
-                      labels.push_back(split_label.append(" ").append(token));
-                      split_label = "";
-                      continue;
-                    }
-                  labels.push_back(token);
+                  labels.push_back(restoreLabel(token));
                   legend_line = true;
                 }
             }

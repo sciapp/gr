@@ -459,12 +459,9 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
           std::vector<double> x(rows);
           std::vector<int> filtered_error_columns;
           int err = 0, col_group_elem = 3, down_err_off = 2;
-          const char *spec;
           int series_num;
           int y_cnt = 0, x_cnt = 0, err_cnt = 0;
           double xmin, xmax;
-          double marker_size;
-          int marker_type;
 
           if (!grm_args_values(plot[plot_i], "x_range", "dd", &xmin, &xmax))
             {
@@ -656,12 +653,9 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
                     }
                   if (!labels.empty() && labels.size() > col && !labels[col].empty())
                     grm_args_push(series[col], "label", "s", labels[col].c_str());
-                  if (grm_args_values(plot[plot_i], "line_spec", "s", &spec))
-                    grm_args_push(series[col], "line_spec", "s", spec);
-                  if (grm_args_values(plot[plot_i], "marker_type", "i", &marker_type))
-                    grm_args_push(series[col], "marker_type", "i", marker_type);
-                  if (grm_args_values(plot[plot_i], "marker_size", "d", &marker_size))
-                    grm_args_push(series[col], "marker_size", "d", marker_size);
+                  pushColumnStyle(series[col], plot[plot_i], input_flags, "line_spec", col);
+                  for (const auto &key : {"border_width", "marker_color", "marker_size", "marker_type"})
+                    pushColumnStyle(series[col], plot[plot_i], input_flags, key, col);
                 }
               else
                 {
@@ -696,14 +690,10 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
                       grm_args_push(series[y_cnt], "y", "nD", rows, file_data[depth][col].data());
                       if (!labels.empty() && labels.size() > col && !labels[col].empty())
                         grm_args_push(series[y_cnt], "label", "s", labels[col].c_str());
-                      if (grm_args_values(plot[plot_i], "line_spec", "s", &spec))
-                        grm_args_push(series[y_cnt], "line_spec", "s", spec);
-                      else if (timestamp && strcmp(kind, "line") == 0)
-                        grm_args_push(series[y_cnt], "line_spec", "s", "-+");
-                      if (grm_args_values(plot[plot_i], "marker_type", "i", &marker_type))
-                        grm_args_push(series[y_cnt], "marker_type", "i", marker_type);
-                      if (grm_args_values(plot[plot_i], "marker_size", "d", &marker_size))
-                        grm_args_push(series[y_cnt], "marker_size", "d", marker_size);
+                      if (timestamp && strcmp(kind, "line") == 0) grm_args_push(series[y_cnt], "line_spec", "s", "-+");
+                      pushColumnStyle(series[y_cnt], plot[plot_i], input_flags, "line_spec", y_cnt);
+                      for (const auto &key : {"border_width", "marker_color", "marker_size", "marker_type"})
+                        pushColumnStyle(series[y_cnt], plot[plot_i], input_flags, key, y_cnt);
                       y_cnt += 1;
                     }
                   else if (!input_flags.equal_up_and_down_error && error != nullptr &&
@@ -819,7 +809,6 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
           std::vector<double> x(rows);
           double xmin, xmax, ymin, ymax;
           grm_args_t *error = nullptr;
-          const char *spec;
           std::vector<grm_args_t *> error_vec;
           std::vector<int> filtered_error_columns;
           int err = 0, col_group_elem = 3, down_err_off = 2;
@@ -1137,8 +1126,7 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
                   /* for stairs */
                   grm_args_push(series[col], "z", "nD", rows,
                                 file_data[depth][col + ((col < err / down_err_off) ? col * down_err_off : err)].data());
-                  if (grm_args_values(plot[plot_i], "line_spec", "s", &spec))
-                    grm_args_push(series[col], "line_spec", "s", spec);
+                  pushColumnStyle(series[col], plot[plot_i], input_flags, "line_spec", col);
                   if (strEqualsAny(col < kinds_length ? kinds[col] : kinds[kinds_length - 1], "barplot") &&
                       series_num > 1)
                     {
@@ -1189,8 +1177,7 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
                       grm_args_push(series[y_cnt], "y", "nD", rows, file_data[depth][col].data());
                       /* for stairs */
                       grm_args_push(series[y_cnt], "z", "nD", rows, file_data[depth][col].data());
-                      if (grm_args_values(plot[plot_i], "line_spec", "s", &spec))
-                        grm_args_push(series[y_cnt], "line_spec", "s", spec);
+                      pushColumnStyle(series[y_cnt], plot[plot_i], input_flags, "line_spec", y_cnt);
                       if (strEqualsAny(y_cnt < kinds_length ? kinds[y_cnt] : kinds[kinds_length - 1], "barplot") &&
                           series_num > 1)
                         {
@@ -1224,7 +1211,6 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
         {
           double xmin, xmax, ymin, ymax;
           grm_args_t *error = nullptr;
-          const char *spec;
           std::vector<grm_args_t *> error_vec;
           std::vector<int> filtered_error_columns;
           int err = 0, col_group_elem = 3, down_err_off = 2;
@@ -1520,8 +1506,7 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
                     grm_args_push(series[col], "label", "s", labels[col].c_str());
                   grm_args_push(series[col], "x", "nD", rows,
                                 file_data[depth][col + ((col < err / down_err_off) ? col * down_err_off : err)].data());
-                  if (grm_args_values(plot[plot_i], "line_spec", "s", &spec))
-                    grm_args_push(series[col], "line_spec", "s", spec);
+                  pushColumnStyle(series[col], plot[plot_i], input_flags, "line_spec", col);
                   if (series_num > 1) grm_args_push(series[col], "transparency", "d", 0.5);
                   if (col < err / down_err_off)
                     {
@@ -1564,8 +1549,7 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
                       if (!labels.empty() && labels.size() > col && !labels[col].empty())
                         grm_args_push(series[y_cnt], "label", "s", labels[col].c_str());
                       grm_args_push(series[y_cnt], "weights", "nD", rows, file_data[depth][col].data());
-                      if (grm_args_values(plot[plot_i], "line_spec", "s", &spec))
-                        grm_args_push(series[y_cnt], "line_spec", "s", spec);
+                      pushColumnStyle(series[y_cnt], plot[plot_i], input_flags, "line_spec", y_cnt);
                       if (series_num > 1) grm_args_push(series[y_cnt], "transparency", "d", 0.5);
                       y_cnt += 1;
                     }
@@ -1622,9 +1606,6 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
         }
       else if (strcmp(kind, "polar_line") == 0 || strcmp(kind, "polar_scatter") == 0)
         {
-          int marker_type;
-          double marker_size;
-
           if (cols % 2 == 1)
             {
               fprintf(stderr, "For polar_line and polar_scatter plots x and y must always be given, but in this case "
@@ -1641,10 +1622,9 @@ int grm_interactive_plot_from_file(grm_args_t *args, int argc, char **argv)
                             col / 2 < kinds_length ? kinds[col / 2] : kinds[kinds_length - 1]);
               if (!labels.empty() && col / 2 < labels.size() && !labels[col / 2].empty())
                 grm_args_push(series[col / 2], "label", "s", labels[col / 2].c_str());
-              if (grm_args_values(plot[plot_i], "marker_type", "i", &marker_type))
-                grm_args_push(series[col / 2], "marker_type", "i", marker_type);
-              if (grm_args_values(plot[plot_i], "marker_size", "d", &marker_size))
-                grm_args_push(series[col / 2], "marker_size", "d", marker_size);
+              pushColumnStyle(series[col / 2], plot[plot_i], input_flags, "line_spec", col / 2);
+              for (const auto &key : {"border_width", "marker_color", "marker_size", "marker_type"})
+                pushColumnStyle(series[col / 2], plot[plot_i], input_flags, key, col / 2);
             }
           grm_args_push(plot[plot_i], "series", "nA", cols / 2, series.data());
         }

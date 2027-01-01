@@ -24,6 +24,7 @@ static std::map<std::string, const char *> key_to_types{
     {"bin_counts", "i"},
     {"bin_edges", "nD"},
     {"bin_width", "d"},
+    {"border_width", "d"},
     {"c", "nD"},
     {"cell", "s"},
     {"clip_negative", "i"},
@@ -51,6 +52,7 @@ static std::map<std::string, const char *> key_to_types{
     {"location", "i"},
     {"major_h", "i"},
     {"marginal_heatmap_kind", "s"},
+    {"marker_color", "i"},
     {"marker_size", "d"},
     {"marker_type", "i"},
     {"molecule_file", "i"},
@@ -130,6 +132,13 @@ static std::map<std::string, const char *> container_to_types{
     {"downwards_cap_color", "i"},
     {"error_bar_color", "i"},
     {"upwards_cap_color", "i"},
+};
+
+/* ------------------------- style parameter which can be given for each column ---------------------------------------
+ */
+
+static std::map<std::string, const char *> column_style_to_types{
+    {"border_width", "d"}, {"line_spec", "s"}, {"marker_color", "i"}, {"marker_size", "d"}, {"marker_type", "i"},
 };
 
 /* ~~~~~~~~~~~~~~~~~~~~~~~~~ input stream parser ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ */
@@ -356,6 +365,95 @@ static bool kindOfSameGroup(std::string new_kind, std::vector<std::string> kinds
   return false;
 }
 
+/*!
+ * Split a comma separated list of style values. An empty entry repeats the previous value.
+ *
+ * \param[in] key The name of the style parameter.
+ * \param[in] value The comma separated values.
+ * \param[out] styles The style for each column.
+ * \return `true` if all values are valid, `false` otherwise.
+ */
+static bool parseColumnStyles(const std::string &key, const std::string &value, std::vector<std::string> &styles)
+{
+  const std::string type = column_style_to_types.at(key);
+  size_t start = 0, end;
+
+  do
+    {
+      end = value.find(',', start);
+      auto style = std::string(trim(value.substr(start, end == std::string::npos ? end : end - start)));
+      start = end + 1;
+      if (style.empty())
+        {
+          if (styles.empty()) return false;
+          style = styles.back();
+        }
+      else if (type != "s")
+        {
+          size_t parsed = 0;
+          try
+            {
+              if (type == "i")
+                (void)std::stoi(style, &parsed);
+              else
+                (void)std::stod(style, &parsed);
+            }
+          catch (const std::logic_error &e)
+            {
+              return false;
+            }
+          if (parsed != style.size()) return false;
+        }
+      styles.push_back(style);
+    }
+  while (end != std::string::npos);
+  return true;
+}
+
+/*!
+ * Push a style parameter to a series. If the parameter was given as a list, the value of the column is used. The last
+ * value is used for all remaining columns. Otherwise the value of the plot is used for all series.
+ *
+ * \param[in] series The argument container of the series.
+ * \param[in] plot The argument container of the plot.
+ * \param[in] input_flags The user input which contains the lists of styles.
+ * \param[in] key The name of the style parameter.
+ * \param[in] column The index of the series.
+ */
+void pushColumnStyle(grm_args_t *series, const grm_args_t *plot, const InputFlags &input_flags, const std::string &key,
+                     size_t column)
+{
+  const std::string type = column_style_to_types.at(key);
+  const char *c_key = key.c_str();
+
+  if (auto search = input_flags.column_styles.find(key); search != input_flags.column_styles.end())
+    {
+      const auto &styles = search->second;
+      const auto &style = column < styles.size() ? styles[column] : styles.back();
+      if (type == "s")
+        grm_args_push(series, c_key, "s", style.c_str());
+      else if (type == "i")
+        grm_args_push(series, c_key, "i", std::stoi(style));
+      else
+        grm_args_push(series, c_key, "d", std::stod(style));
+    }
+  else if (type == "s")
+    {
+      const char *style;
+      if (grm_args_values(plot, c_key, "s", &style)) grm_args_push(series, c_key, "s", style);
+    }
+  else if (type == "i")
+    {
+      int style;
+      if (grm_args_values(plot, c_key, "i", &style)) grm_args_push(series, c_key, "i", style);
+    }
+  else
+    {
+      double style;
+      if (grm_args_values(plot, c_key, "d", &style)) grm_args_push(series, c_key, "d", style);
+    }
+}
+
 std::vector<std::string> singleTokenConverter(std::string token, grm_args_t *args, PlotRange *ranges,
                                               grm_special_axis_series_t *special_axis_series, InputFlags &input_flags,
                                               int line_count)
@@ -451,6 +549,21 @@ std::vector<std::string> singleTokenConverter(std::string token, grm_args_t *arg
             {
               fprintf(stderr, "Parameter %s will be ignored. No data given\n", search->first.c_str());
               return kinds;
+            }
+
+          /* parameter is a style with one value for each column */
+          if (column_style_to_types.count(found_key) > 0 && value.find(',') != std::string::npos)
+            {
+              std::vector<std::string> styles;
+              if (grm_args_contains(args, found_key.c_str())) return kinds; // already set on the command line
+              if (!parseColumnStyles(found_key, value, styles))
+                {
+                  fprintf(stderr, "Invalid argument for %s parameter (%s).\n", found_key.c_str(), value.c_str());
+                  return kinds;
+                }
+              input_flags.column_styles.emplace(found_key, styles);
+              /* plot types without support for multiple columns use the first value */
+              value = styles[0];
             }
 
           /* parameter is a container */
