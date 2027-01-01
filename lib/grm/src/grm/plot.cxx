@@ -3707,7 +3707,10 @@ grm_error_t plotPolarScatter(grm_args_t *subplot_args)
       auto sub_group = global_creator->createSeries("polar_scatter");
       int clip_negative = 0, marker_type;
       std::string prefix = "";
-      double marker_size;
+      double border_width, marker_size;
+      int color_ind;
+      double *color_rgb = nullptr;
+      unsigned int color_rgb_length;
       group->append(sub_group);
 
       grm_args_first_value(*current_series, "theta", "D", &theta, &theta_length);
@@ -3751,6 +3754,15 @@ grm_error_t plotPolarScatter(grm_args_t *subplot_args)
         sub_group->setAttribute("marker_type", marker_type);
       if (grm_args_values(*current_series, "marker_size", "d", &marker_size))
         sub_group->setAttribute("marker_size", marker_size);
+      if (grm_args_values(*current_series, "marker_color", "i", &color_ind))
+        sub_group->setAttribute("marker_color", color_ind);
+      else if (grm_args_first_value(*current_series, "marker_color", "D", &color_rgb, &color_rgb_length))
+        {
+          (*context)["marker_color_rgb" + str] = std::vector<double>(color_rgb, color_rgb + color_rgb_length);
+          sub_group->setAttribute("marker_color", "marker_color_rgb" + str);
+        }
+      if (grm_args_values(*current_series, "border_width", "d", &border_width))
+        sub_group->setAttribute("border_width", border_width);
 
       global_root->setAttribute("_id", ++id);
       if (series_args != nullptr) break;
